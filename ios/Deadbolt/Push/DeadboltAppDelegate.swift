@@ -34,23 +34,41 @@ final class DeadboltAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
 
     /// In the foreground: unlocked, the request opens as a sheet on its own,
     /// so there's no banner; locked, the banner says why to unlock.
+    /// Uses the completion-handler delegate form and hops to `MainActor` so
+    /// UIKit's completion handler is always invoked on the main thread (the
+    /// `nonisolated async` bridge resumes UIKit's block on a cooperative pool
+    /// thread and triggers UIKit's main-thread assertion on push tap).
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        guard notification.request.content.categoryIdentifier == ApprovalNotification.categoryId else { return [] }
-        return await Self.arrived()
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
+        let category = notification.request.content.categoryIdentifier
+        Task { @MainActor in
+            guard category == ApprovalNotification.categoryId else {
+                completionHandler([])
+                return
+            }
+            completionHandler(Self.arrived())
+        }
     }
 
     /// The tap, or Review: open, unlock, then fetch the signed requests.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let category = response.notification.request.content.categoryIdentifier
         let action = response.actionIdentifier
-        guard category == ApprovalNotification.categoryId,
-              action == UNNotificationDefaultActionIdentifier || action == ApprovalNotification.reviewAction
-        else { return }
-        await Self.review()
+        Task { @MainActor in
+            if category == ApprovalNotification.categoryId,
+               action == UNNotificationDefaultActionIdentifier || action == ApprovalNotification.reviewAction
+            {
+                Self.review()
+            }
+            completionHandler()
+        }
     }
 
     @MainActor private static func arrived() -> UNNotificationPresentationOptions {
