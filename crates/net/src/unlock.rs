@@ -152,10 +152,19 @@ pub(crate) async fn serve(conn: Connection, inbox: Arc<Inbox>) {
     }
 
     let wait_cap = Duration::from_secs(MAX_TTL_SECS);
-    let response = match n0_future::time::timeout(wait_cap, reply_rx).await {
-        Ok(Ok(resp)) => resp,
-        _ => {
-            conn.close(close::PROTOCOL, b"remote unlock declined or expired");
+    let response = tokio::select! {
+        res = n0_future::time::timeout(wait_cap, reply_rx) => match res {
+            Ok(Ok(resp)) => resp,
+            _ => {
+                conn.close(close::PROTOCOL, b"remote unlock declined or expired");
+                return;
+            }
+        },
+        _ = conn.closed() => {
+            // Requester closed the connection (another approver answered or
+            // the request was cancelled). Dropping `reply_rx` immediately
+            // signals `reply.closed()` / `reply.is_closed()` so the host
+            // dismisses its Touch ID dialog or iPhone unlock sheet.
             return;
         }
     };
@@ -303,6 +312,83 @@ mod tests {
         }
 
         requester.shutdown().await;
+        approver.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn closing_requester_immediately_signals_approver_reply_closed() {
+        let linux_keys = v2::DeviceKeys::from_seed(&[0x11; 32]);
+        let mac_keys = v2::DeviceKeys::from_seed(&[0x22; 32]);
+        let unlock_signer = DeviceSecret::from_bytes(&[0x33; 32]);
+        let unlock_key = [0x44; 32];
+        let slot_id = [0x55; 16];
+        let slot_created_at = 1_700_000_000;
+
+        let approver = Node::spawn(
+            NodeConfig::local_only(*mac_keys.net_key().to_bytes()),
+            Arc::new(|_: &[u8; 32]| false),
+            NoopSync,
+        )
+        .await
+        .unwrap();
+        let requester = Node::spawn(
+            NodeConfig::local_only([0x66; 32]),
+            Arc::new(|_: &[u8; 32]| false),
+            NoopSync,
+        )
+        .await
+        .unwrap();
+
+        let mut inbox = approver.unlock_inbox();
+        let now = 1_700_001_000;
+        let escrow = seal_escrow(
+            &mac_keys.kem_public(),
+            &linux_keys.device_id(),
+            &slot_id,
+            unlock_signer.device_id().as_bytes(),
+            slot_created_at,
+            &unlock_key,
+        )
+        .unwrap();
+        let req_kem = v2::KemSecret::generate().unwrap();
+        let req = RemoteUnlockRequest {
+            version: VERSION,
+            req_id: new_request_id(now * 1000).unwrap(),
+            target_device: linux_keys.device_id(),
+            slot_id,
+            slot_created_at,
+            unlock_sign_pk: *unlock_signer.device_id().as_bytes(),
+            escrow,
+            req_kem_pk: *req_kem.public_key().as_bytes(),
+            caller: "SSH".into(),
+            verify_code: "42".into(),
+            issued_unix: now,
+            expires_unix: now + DEFAULT_TTL_SECS,
+        };
+        let signed = req.sign(&unlock_signer).unwrap();
+
+        let req_node = requester.clone();
+        let approver_addr = approver.addr();
+        let req_task = tokio::spawn(async move {
+            let _ = req_node
+                .request_remote_unlock(approver_addr, &signed, Duration::from_secs(60))
+                .await;
+        });
+
+        let mut incoming = n0_future::time::timeout(Duration::from_secs(5), inbox.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!incoming.reply.is_closed());
+
+        // Simulate another approver answering: requester aborts and shuts down its node.
+        req_task.abort();
+        requester.shutdown().await;
+
+        n0_future::time::timeout(Duration::from_secs(5), incoming.reply.closed())
+            .await
+            .expect("approver reply should close immediately when requester disconnects");
+
         approver.shutdown().await;
     }
 }
