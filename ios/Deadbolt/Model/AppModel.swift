@@ -1175,11 +1175,11 @@ final class AppModel {
         }
         // In-memory direct P2P inbox check (zero network/mailbox I/O) so live
         // `deadbolt/unlock/1` and `deadbolt/approve/1` requests appear within
-        // ~1.5 seconds of the iroh node receiving them.
+        // ~0.5 seconds of the iroh node receiving them.
         if localPollTask == nil {
             localPollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(1500))
+                    try? await Task.sleep(for: .milliseconds(500))
                     guard !Task.isCancelled else { break }
                     await self?.pollLocalPending()
                 }
@@ -1446,6 +1446,7 @@ final class AppModel {
             let status = try? await Self.background { try session.startNetwork() }
             guard self.session === session, epoch == networkEpoch else { return }
             network = status
+            await pollLocalPending()
         }
     }
 

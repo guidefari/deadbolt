@@ -265,18 +265,23 @@ impl SessionState {
         let node = Node::spawn(config, membership.clone(), handler)
             .await
             .map_err(network_error)?;
-        node.online(RELAY_WAIT).await;
         let node = Arc::new(node);
+        // Install approval and remote-unlock inboxes before waiting for the
+        // home relay so dials arriving during startup are never rejected with
+        // "no remote unlock host".
+        let inbox_task = approve::spawn_inbox(self, &node);
+        let unlock_inbox_task = unlock::spawn_inbox(self, &node);
+        node.online(RELAY_WAIT).await;
         let error = {
             let mut slot = self.net.lock().unwrap_or_else(PoisonError::into_inner);
             // lock() signals cancellation before taking this same slot.
             match self.check_start(generation, epoch) {
                 Ok(()) => {
                     let net = Arc::new(MobileNet::new(node, membership));
-                    if let Some(task) = approve::spawn_inbox(self, &net.node) {
+                    if let Some(task) = inbox_task {
                         net.set_inbox(task);
                     }
-                    if let Some(task) = unlock::spawn_inbox(self, &net.node) {
+                    if let Some(task) = unlock_inbox_task {
                         net.set_unlock_inbox(task);
                     }
                     if let Some(task) = sync::spawn_sync_loop(self, &net) {
@@ -288,6 +293,12 @@ impl SessionState {
                 Err(error) => error,
             }
         };
+        if let Some(task) = inbox_task {
+            task.abort();
+        }
+        if let Some(task) = unlock_inbox_task {
+            task.abort();
+        }
         node.shutdown().await;
         Err(error)
     }

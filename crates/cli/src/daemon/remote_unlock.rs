@@ -51,8 +51,14 @@ use crate::protocol::{
 
 /// Default expiration cadence for `device/remote-unlock.slot` (30 days).
 pub const DEFAULT_REMOTE_UNLOCK_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
-/// Retry interval when dialing an approver that isn't reachable yet.
-const DIAL_RETRY_EVERY: Duration = Duration::from_secs(3);
+/// Stagger interval for launching overlapping connect attempts while an
+/// approver (e.g. a sleeping iPhone) is waking up. Each attempt still gets the
+/// full 10s connect timeout so slow cellular relays are never cut off early.
+const DIAL_STAGGER_EVERY: Duration = Duration::from_secs(2);
+/// Maximum concurrent connect attempts in flight per approver.
+const MAX_INFLIGHT_DIALS: usize = 3;
+/// Pause before redialing if an established stream closed before a decision.
+const DIAL_RETRY_EVERY: Duration = Duration::from_secs(2);
 /// Cooldown after an approver explicitly cancels/denies a remote unlock request.
 const DENY_COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -534,10 +540,58 @@ impl Daemon {
                     if remaining.is_zero() {
                         return Err(anyhow!("{approver_name}: timed out"));
                     }
-                    match node
-                        .request_remote_unlock(peer.clone(), &signed, remaining)
-                        .await
-                    {
+                    // Stagger connect attempts every 2s (up to 3 in flight, each
+                    // keeping the full 10s connect timeout) so a woken iPhone is
+                    // reached within <= 2s without cutting off slow LTE handshakes.
+                    let conn = {
+                        let mut dials = JoinSet::new();
+                        let mut last_dial_err: Option<anyhow::Error> = None;
+                        let mut next_tick = tokio::time::Instant::now();
+                        loop {
+                            let now_inst = tokio::time::Instant::now();
+                            if now_inst >= deadline {
+                                dials.abort_all();
+                                return Err(last_dial_err
+                                    .unwrap_or_else(|| anyhow!("{approver_name}: timed out")));
+                            }
+                            if dials.len() < MAX_INFLIGHT_DIALS && now_inst >= next_tick {
+                                let n = node.clone();
+                                let p = peer.clone();
+                                dials.spawn(async move { n.connect_remote_unlock(p).await });
+                                next_tick = (now_inst + DIAL_STAGGER_EVERY).min(deadline);
+                            }
+                            let wake_at = if dials.len() < MAX_INFLIGHT_DIALS {
+                                next_tick
+                            } else {
+                                deadline
+                            };
+                            tokio::select! {
+                                () = tokio::time::sleep_until(wake_at) => {}
+                                joined = dials.join_next(), if !dials.is_empty() => {
+                                    match joined {
+                                        Some(Ok(Ok(conn))) => {
+                                            dials.abort_all();
+                                            break conn;
+                                        }
+                                        Some(Ok(Err(err))) => {
+                                            debug!(approver = %approver_name, %err, "remote unlock connect failed");
+                                            last_dial_err = Some(err.into());
+                                        }
+                                        Some(Err(err)) => {
+                                            last_dial_err = Some(err.into());
+                                        }
+                                        None => {}
+                                    }
+                                }
+                            }
+                        }
+                    };
+
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        return Err(anyhow!("{approver_name}: timed out"));
+                    }
+                    match Node::exchange_remote_unlock(conn, &signed, remaining).await {
                         Ok(resp) => {
                             return Ok((approver_id, approver_name, signed.request, resp));
                         }
@@ -545,7 +599,7 @@ impl Daemon {
                             debug!(
                                 approver = %approver_name,
                                 %err,
-                                "remote unlock dial failed; retrying"
+                                "remote unlock exchange failed; retrying"
                             );
                             let sleep = DIAL_RETRY_EVERY
                                 .min(deadline.saturating_duration_since(tokio::time::Instant::now()));

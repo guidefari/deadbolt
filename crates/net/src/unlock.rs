@@ -50,15 +50,28 @@ impl Node {
         rx
     }
 
-    /// Sends a signed remote unlock request to `peer` over a single
-    /// bidirectional `deadbolt/unlock/1` stream and awaits the signed response.
-    pub async fn request_remote_unlock(
-        &self,
-        peer: impl Into<PeerAddr>,
+    /// Connects a `deadbolt/unlock/1` QUIC session to `peer` with the standard
+    /// connect timeout (safe for slow cellular relays).
+    pub async fn connect_remote_unlock(&self, peer: impl Into<PeerAddr>) -> Result<Connection> {
+        let peer = peer.into();
+        n0_future::time::timeout(
+            CONNECT_TIMEOUT,
+            self.inner
+                .endpoint
+                .connect(peer.to_endpoint_addr()?, UNLOCK_ALPN),
+        )
+        .await
+        .map_err(|_| Error::Timeout)?
+        .map_err(|e| Error::Connect(e.to_string()))
+    }
+
+    /// Sends a signed remote unlock request on an already-connected
+    /// `deadbolt/unlock/1` QUIC connection and awaits the signed response.
+    pub async fn exchange_remote_unlock(
+        conn: Connection,
         request: &SignedRemoteUnlockRequest,
         wait_timeout: Duration,
     ) -> Result<SignedRemoteUnlockResponse> {
-        let peer = peer.into();
         let bytes = request
             .encode()
             .map_err(|_| Error::Protocol("remote unlock request encoding".into()))?;
@@ -68,16 +81,6 @@ impl Node {
                 max: MAX_UNLOCK_REQUEST_FRAME,
             });
         }
-        let conn = n0_future::time::timeout(
-            CONNECT_TIMEOUT,
-            self.inner
-                .endpoint
-                .connect(peer.to_endpoint_addr()?, UNLOCK_ALPN),
-        )
-        .await
-        .map_err(|_| Error::Timeout)?
-        .map_err(|e| Error::Connect(e.to_string()))?;
-
         let result = n0_future::time::timeout(wait_timeout, async {
             let (mut send, mut recv) = conn
                 .open_bi()
@@ -95,6 +98,18 @@ impl Node {
 
         conn.close(close::DONE, b"remote unlock finished");
         result
+    }
+
+    /// Sends a signed remote unlock request to `peer` over a single
+    /// bidirectional `deadbolt/unlock/1` stream and awaits the signed response.
+    pub async fn request_remote_unlock(
+        &self,
+        peer: impl Into<PeerAddr>,
+        request: &SignedRemoteUnlockRequest,
+        wait_timeout: Duration,
+    ) -> Result<SignedRemoteUnlockResponse> {
+        let conn = self.connect_remote_unlock(peer).await?;
+        Self::exchange_remote_unlock(conn, request, wait_timeout).await
     }
 }
 
