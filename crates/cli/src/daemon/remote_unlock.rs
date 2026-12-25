@@ -721,9 +721,12 @@ impl Daemon {
             "unlock {target_name} (code {}) — requested by {}",
             req.verify_code, req.caller
         );
-        let verified = self.verify_biometric_for_remote_unlock(&reason).await;
+        let mut reply = incoming.reply;
+        let verified = self
+            .verify_biometric_for_remote_unlock(&reason, &mut reply)
+            .await;
 
-        // Remember hash so replays never re-prompt.
+        // Remember hash so retries/replays never re-prompt on this Mac.
         lock(seen).insert(req_hash, req.expires_unix);
 
         let (decision, activity_outcome) = match verified {
@@ -732,8 +735,13 @@ impl Daemon {
                 ActivityOutcome::Allowed,
             ),
             Ok(false) => {
+                // macOS Touch ID has no separate "Not now" vs "Deny" button and
+                // auto-dismisses after ~25-30s. Keep a local cooldown against
+                // prompt spam, and drop the reply silently instead of sending a
+                // global Deny so other approvers (e.g. iPhone) can still answer.
                 lock(cooldowns).insert(req.target_device, Instant::now() + DENY_COOLDOWN);
-                (UnlockDecisionPayload::Deny, ActivityOutcome::Refused)
+                debug!(target = %target_name, "macOS Touch ID dismissed or timed out; leaving other approvers active");
+                return;
             }
             Err(err) => {
                 debug!(%err, "remote unlock verification aborted");
@@ -779,13 +787,17 @@ impl Daemon {
             more: 0,
         });
 
-        let _ = incoming.reply.send(resp);
+        let _ = reply.send(resp);
     }
 
     /// Runs a live biometric check (Touch ID on macOS) without a client socket.
-    /// Returns `Ok(true)` on verified match, `Ok(false)` on user cancel/timeout,
-    /// and `Err` if another prompt is active or biometric verification failed.
-    async fn verify_biometric_for_remote_unlock(&self, reason: &str) -> Result<bool> {
+    /// Automatically cancels the prompt if `reply` closes (e.g. another
+    /// approver such as iPhone answered first).
+    async fn verify_biometric_for_remote_unlock(
+        &self,
+        reason: &str,
+        reply: &mut tokio::sync::oneshot::Sender<SignedRemoteUnlockResponse>,
+    ) -> Result<bool> {
         let max_age_secs = Config::load(&self.paths.config)
             .ok()
             .and_then(|c| c.passphrase_after().ok())
@@ -797,7 +809,7 @@ impl Daemon {
         let cancel = biometric::CancelHandle::new();
         let prompt = PasskeyPromptGuard::claim(&self.passkey_prompt, cancel.clone())
             .ok_or_else(|| anyhow!("another biometric prompt is already active"))?;
-        let unseal = {
+        let mut unseal = {
             let cancel = cancel.clone();
             let reason = reason.to_string();
             #[cfg(test)]
@@ -819,7 +831,15 @@ impl Daemon {
                 )
             })
         };
-        let unsealed = unseal.await;
+        let unsealed = tokio::select! {
+            res = &mut unseal => res,
+            () = reply.closed() => {
+                cancel.cancel();
+                let _ = unseal.await;
+                drop(prompt);
+                return Ok(false);
+            }
+        };
         drop(prompt);
         let key = match unsealed? {
             Ok(key) => key,
