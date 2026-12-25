@@ -133,6 +133,7 @@ pub(crate) struct SessionInner {
     pub(crate) store: Arc<MobileStore>,
     pub(crate) engine: Engine,
     pub(crate) approvals: ApprovalState,
+    pub(crate) remote_unlocks: crate::net::unlock::RemoteUnlockState,
     remote_revs: HashMap<VaultId, u64>,
     remote_cancels: HashMap<VaultId, watch::Sender<u64>>,
 }
@@ -338,6 +339,7 @@ impl Drop for SessionState {
         {
             inner.engine.lock();
             inner.approvals.clear();
+            inner.remote_unlocks.clear();
         }
         self.approval_responses
             .lock()
@@ -376,6 +378,7 @@ impl MobileSession {
                     store,
                     engine,
                     approvals: ApprovalState::new(),
+                    remote_unlocks: crate::net::unlock::RemoteUnlockState::new(),
                     remote_revs: HashMap::new(),
                     remote_cancels: HashMap::new(),
                 })),
@@ -766,6 +769,7 @@ impl MobileSession {
         if let Some(mut inner) = state.guard().take() {
             inner.engine.lock();
             inner.approvals.clear();
+            inner.remote_unlocks.clear();
             inner.remote_cancels.clear();
             inner.remote_revs.clear();
         }

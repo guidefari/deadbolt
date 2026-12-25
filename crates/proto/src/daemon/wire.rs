@@ -249,6 +249,12 @@ pub enum Event {
     },
     /// `device-add`: the `dbjoin1:` QR URI is published and waiting for a scan.
     QrReady(Box<QrReadyEvent>),
+    /// `unlock-remote`: waiting on enrolled approvers with 2-digit `code`.
+    RemoteUnlockPending {
+        code: String,
+        approvers: Vec<String>,
+        expires_unix: u64,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -301,6 +307,26 @@ pub struct BrowserProfileInfo {
     pub label: String,
     /// When it was approved, Unix seconds.
     pub enrolled_unix: u64,
+}
+
+/// An approver device enrolled in `device/remote-unlock.slot`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteUnlockApproverInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// Status of `device/remote-unlock.slot` (`remote-unlock-status` / `enable`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteUnlockStatusInfo {
+    pub enabled: bool,
+    pub expired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_secs: Option<u64>,
+    #[serde(default)]
+    pub approvers: Vec<RemoteUnlockApproverInfo>,
 }
 
 /// A vault an import created (`by_vault`), and its recovery kit, shown once.
@@ -557,6 +583,10 @@ pub enum Reply {
     /// `browser-fill` and `browser-fill-status`.
     BrowserFill {
         status: crate::daemon::FillStatus,
+    },
+    /// `remote-unlock-enable` and `remote-unlock-status`.
+    RemoteUnlockStatus {
+        status: RemoteUnlockStatusInfo,
     },
 }
 

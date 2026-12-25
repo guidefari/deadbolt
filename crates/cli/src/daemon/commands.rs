@@ -185,6 +185,24 @@ impl Daemon {
                     .await?;
                 Ok(Reply::Done)
             }
+            Command::UnlockRemote { timeout_secs } => {
+                self.unlock_remote(ctx.conv, ctx.caller, timeout_secs)
+                    .await?;
+                Ok(Reply::Done)
+            }
+            Command::RemoteUnlockEnable {
+                devices,
+                max_age_secs,
+            } => Ok(Reply::RemoteUnlockStatus {
+                status: self.remote_unlock_enable(&devices, max_age_secs)?,
+            }),
+            Command::RemoteUnlockDisable => {
+                self.remote_unlock_disable().await?;
+                Ok(Reply::Done)
+            }
+            Command::RemoteUnlockStatus => Ok(Reply::RemoteUnlockStatus {
+                status: self.remote_unlock_status()?,
+            }),
             Command::TouchIdSet { enabled } => {
                 self.set_touch_id(enabled).await?;
                 Ok(Reply::Done)

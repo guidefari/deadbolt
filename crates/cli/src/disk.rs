@@ -120,11 +120,13 @@ impl Error {
 const DEVICE: &str = "device";
 const VAULTS: &str = "v";
 const BIOMETRIC: &str = "biometric.slot";
+const REMOTE_UNLOCK: &str = "remote-unlock.slot";
 /// The device directory's local state is bound to this pseudo-vault id.
 const NO_VAULT: [u8; 32] = [0; 32];
 const SLOT_PASSPHRASE: u8 = 1;
 const AAD_PASSPHRASE: &[u8] = b"deadbolt/v2 passphrase slot";
 const AAD_BIOMETRIC: &[u8] = b"deadbolt/v2 biometric slot";
+const AAD_REMOTE_UNLOCK: &[u8] = b"deadbolt/v2 remote unlock slot";
 
 #[cfg(any(unix, windows))]
 type LiveKey = deadbolt_os::mem::LockedSecret<KEY_LEN>;
@@ -204,6 +206,13 @@ fn open_slot(slots: &[u8], passphrase: &[u8]) -> Result<SecretKey> {
 fn open_biometric(file: &[u8], key: &[u8; KEY_LEN]) -> Result<SecretKey> {
     let (token, sealed) = split_biometric(file)?;
     kdf::open(key, &[AAD_BIOMETRIC, token].concat(), sealed)
+        .and_then(|plain| kdf::key_of(&plain))
+        .ok_or(Error::InvalidBiometric)
+}
+
+fn open_remote_unlock(file: &[u8], key: &[u8; KEY_LEN]) -> Result<SecretKey> {
+    let (header, sealed) = split_biometric(file)?;
+    kdf::open(key, &[AAD_REMOTE_UNLOCK, header].concat(), sealed)
         .and_then(|plain| kdf::key_of(&plain))
         .ok_or(Error::InvalidBiometric)
 }
@@ -316,6 +325,40 @@ pub fn unlock_biometric(dir: &Path, key: &[u8; KEY_LEN]) -> Result<Unlocked> {
     })
 }
 
+/// Opens the device in `dir` with the key released by an authorized remote
+/// approver for `device/remote-unlock.slot`.
+pub fn unlock_remote(dir: &Path, key: &[u8; KEY_LEN]) -> Result<Unlocked> {
+    open_with(dir, |device| {
+        let file = match device.blocks().read_all(REMOTE_UNLOCK) {
+            Ok(file) => file,
+            Err(e) if e.is_not_found() => return Err(Error::InvalidBiometric),
+            Err(e) => return Err(e.into()),
+        };
+        open_remote_unlock(&file, key)
+    })
+}
+
+/// The unencrypted slot header enrolled beside the remote unlock slot, read
+/// while locked.
+pub fn remote_unlock_header(dir: &Path) -> Result<Option<Vec<u8>>> {
+    if !is_initialized(dir) {
+        return Err(Error::NotInitialized(dir.to_path_buf()));
+    }
+    match device_blocks(dir)?.read_all(REMOTE_UNLOCK) {
+        Ok(file) => Ok(Some(split_biometric(&file)?.0.to_vec())),
+        Err(e) if e.is_not_found() => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Removes the remote unlock slot, locked or not. Returns whether there was one.
+pub fn clear_remote_unlock(dir: &Path) -> Result<bool> {
+    if !is_initialized(dir) {
+        return Err(Error::NotInitialized(dir.to_path_buf()));
+    }
+    Ok(device_blocks(dir)?.delete(REMOTE_UNLOCK)?)
+}
+
 fn open_with(
     dir: &Path,
     root: impl FnOnce(&VaultDir<FsBlocks>) -> Result<SecretKey>,
@@ -382,11 +425,8 @@ pub fn clear_biometric(dir: &Path) -> Result<bool> {
     Ok(device_blocks(dir)?.delete(BIOMETRIC)?)
 }
 
-/// A fresh 256-bit wrapping key for [`Unlocked::set_biometric`].
-#[cfg_attr(
-    all(not(any(target_os = "macos", windows)), not(test)),
-    expect(dead_code, reason = "Quick unlock enrolls on macOS and Windows")
-)]
+/// A fresh 256-bit wrapping key for [`Unlocked::set_biometric`] or
+/// [`Unlocked::set_remote_unlock`].
 pub fn generate_biometric_key() -> Result<SecretKey> {
     kdf::random_key()
 }
@@ -886,6 +926,67 @@ impl Unlocked {
     /// Removes the biometric slot. Returns whether there was one.
     pub fn clear_biometric(&self) -> Result<bool> {
         Ok(self.inner().device.blocks().delete(BIOMETRIC)?)
+    }
+
+    /// Wraps the root under `key`, beside `header`, replacing any earlier
+    /// remote unlock slot (`device/remote-unlock.slot`).
+    pub fn set_remote_unlock(&self, key: &[u8; KEY_LEN], header: &[u8]) -> Result<()> {
+        use std::io::Write;
+        if header.is_empty() {
+            return Err(Error::InvalidBiometric);
+        }
+        let sealed = kdf::seal(
+            key,
+            &[AAD_REMOTE_UNLOCK, header].concat(),
+            self.root.as_ref(),
+        )?;
+        let file = [&(header.len() as u32).to_be_bytes()[..], header, &sealed].concat();
+        let _inner = self.inner();
+        let dir = self.dir.join(DEVICE);
+        let dest = dir.join(REMOTE_UNLOCK);
+        #[cfg(windows)]
+        {
+            let (mut tmp, tmp_path) =
+                deadbolt_os::fs::create_private_temp_file(&dir, ".remote-unlock-")?;
+            let written = (|| -> std::io::Result<()> {
+                tmp.write_all(&file)?;
+                deadbolt_os::fs::sync_file(&tmp)?;
+                drop(tmp);
+                deadbolt_os::fs::replace_file_atomic(&tmp_path, &dest)?;
+                deadbolt_os::fs::sync_dir(&dir)
+            })();
+            if written.is_err() {
+                let _removed = deadbolt_os::fs::delete_posix(&tmp_path);
+            }
+            written?;
+        }
+        #[cfg(not(windows))]
+        {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(".remote-unlock-");
+            #[cfg(unix)]
+            builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+            let mut tmp = builder.tempfile_in(&dir)?;
+            tmp.write_all(&file)?;
+            deadbolt_os::fs::sync_file(tmp.as_file())?;
+            tmp.persist(&dest).map_err(|e| e.error)?;
+            deadbolt_os::fs::sync_dir(&dir)?;
+        }
+        Ok(())
+    }
+
+    /// The enrolled remote unlock slot header, if any.
+    pub fn remote_unlock_header(&self) -> Result<Option<Vec<u8>>> {
+        match self.inner().device.blocks().read_all(REMOTE_UNLOCK) {
+            Ok(file) => Ok(Some(split_biometric(&file)?.0.to_vec())),
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Removes the remote unlock slot. Returns whether there was one.
+    pub fn clear_remote_unlock(&self) -> Result<bool> {
+        Ok(self.inner().device.blocks().delete(REMOTE_UNLOCK)?)
     }
 }
 

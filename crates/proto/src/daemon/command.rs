@@ -75,6 +75,24 @@ pub enum Command {
         /// Idle timeout in seconds; `None` uses the config file, `Some(0)` never locks.
         timeout_secs: Option<u64>,
     },
+    /// Unlocks the store remotely by requesting approval from an enrolled peer
+    /// device (e.g. Mac Touch ID) over `deadbolt/unlock/1`.
+    UnlockRemote {
+        /// Idle timeout in seconds; `None` uses the config file, `Some(0)` never locks.
+        timeout_secs: Option<u64>,
+    },
+    /// Enrolls `device/remote-unlock.slot` for the specified (or all reachable)
+    /// peer devices. Requires the store unlocked.
+    RemoteUnlockEnable {
+        #[serde(default)]
+        devices: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_age_secs: Option<u64>,
+    },
+    /// Removes `device/remote-unlock.slot`. Works locked or unlocked.
+    RemoteUnlockDisable,
+    /// Reports whether remote unlock is enrolled and which devices can approve.
+    RemoteUnlockStatus,
     /// Turns Touch ID unlock on (requires the store unlocked) or off.
     TouchIdSet {
         enabled: bool,
@@ -849,7 +867,8 @@ impl Command {
             | Self::SendRevoke { .. }
             | Self::SshGenerate { .. }
             | Self::BrowserProfile
-            | Self::BrowserLoginReport { .. } => P::QUIET,
+            | Self::BrowserLoginReport { .. }
+            | Self::RemoteUnlockStatus => P::QUIET,
             // A passkey ceremony carries a secret of the client's only when
             // it carries the passphrase: Touch ID asks for none.
             Self::PasskeyCreate { passphrase, .. } | Self::PasskeyGet { passphrase, .. } => {
@@ -864,6 +883,9 @@ impl Command {
                 ..P::QUIET
             },
             Self::UnlockBiometric { .. }
+            | Self::UnlockRemote { .. }
+            | Self::RemoteUnlockEnable { .. }
+            | Self::RemoteUnlockDisable
             | Self::TouchIdSet { .. }
             | Self::Lock
             | Self::Watch { .. }
@@ -939,6 +961,10 @@ impl Command {
             Self::Setup { .. } => "setup",
             Self::Unlock { .. } => "unlock",
             Self::UnlockBiometric { .. } => "unlock-biometric",
+            Self::UnlockRemote { .. } => "unlock-remote",
+            Self::RemoteUnlockEnable { .. } => "remote-unlock-enable",
+            Self::RemoteUnlockDisable => "remote-unlock-disable",
+            Self::RemoteUnlockStatus => "remote-unlock-status",
             Self::TouchIdSet { .. } => "touch-id-set",
             Self::Lock => "lock",
             Self::Watch { .. } => "watch",

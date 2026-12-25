@@ -24,6 +24,7 @@ mod pairing;
 mod passkeys;
 mod recovery;
 pub(crate) mod remote;
+mod remote_unlock;
 mod secrets;
 mod send;
 pub(crate) mod session;

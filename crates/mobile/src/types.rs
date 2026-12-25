@@ -571,3 +571,20 @@ pub struct MobilePendingApproval {
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub via_p2p: bool,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct MobilePendingRemoteUnlock {
+    /// 32 lowercase hex digits (`req_id`).
+    pub req_id: String,
+    /// 64 lowercase hex digits (`target_device`).
+    pub target_device_id: String,
+    /// Verified device name from vault membership / DeviceCard.
+    pub target_device_name: String,
+    /// Two-digit verification code displayed on the locked device.
+    pub verify_code: String,
+    /// Untrusted caller-supplied program/label, stripped of control/bidi chars.
+    pub caller: String,
+    pub issued_unix: u64,
+    pub expires_unix: u64,
+}

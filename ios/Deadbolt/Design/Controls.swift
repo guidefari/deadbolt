@@ -486,4 +486,7 @@ extension MobileItemSummary: Identifiable {}
 extension MobilePendingApproval: Identifiable {
     public var id: String { reqId }
 }
+extension MobilePendingRemoteUnlock: Identifiable {
+    public var id: String { reqId }
+}
 extension MobileDeviceInfo: Identifiable {}

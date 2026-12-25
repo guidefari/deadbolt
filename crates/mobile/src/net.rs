@@ -8,6 +8,7 @@ mod pair;
 mod pending;
 mod state;
 mod sync;
+pub(crate) mod unlock;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -21,7 +22,9 @@ use tokio::task::JoinHandle;
 
 use crate::remote::{run_async, shared_runtime};
 use crate::session::{MobileSession, SessionState};
-use crate::types::{MobileError, MobileNetworkStatus, MobilePendingApproval, Result};
+use crate::types::{
+    MobileError, MobileNetworkStatus, MobilePendingApproval, MobilePendingRemoteUnlock, Result,
+};
 
 pub use self::pair::MobilePairingHandle;
 pub use self::pending::MobilePendingJoin;
@@ -41,6 +44,7 @@ pub(crate) struct MobileNet {
     pub(crate) membership: Arc<MobileMembership>,
     own_addr: RwLock<Option<Addr>>,
     inbox_task: Mutex<Option<JoinHandle<()>>>,
+    unlock_inbox_task: Mutex<Option<JoinHandle<()>>>,
     /// The per-peer push sync loop, running while the node is up.
     sync_task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -52,6 +56,7 @@ impl MobileNet {
             membership,
             own_addr: RwLock::new(None),
             inbox_task: Mutex::new(None),
+            unlock_inbox_task: Mutex::new(None),
             sync_task: Mutex::new(None),
         };
         net.refresh_addr();
@@ -61,6 +66,13 @@ impl MobileNet {
     fn set_inbox(&self, task: JoinHandle<()>) {
         *self
             .inbox_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(task);
+    }
+
+    fn set_unlock_inbox(&self, task: JoinHandle<()>) {
+        *self
+            .unlock_inbox_task
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(task);
     }
@@ -98,6 +110,14 @@ impl MobileNet {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(task) = task {
+            task.abort();
+        }
+        let unlock_task = self
+            .unlock_inbox_task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = unlock_task {
             task.abort();
         }
     }
@@ -256,6 +276,9 @@ impl SessionState {
                     if let Some(task) = approve::spawn_inbox(self, &net.node) {
                         net.set_inbox(task);
                     }
+                    if let Some(task) = unlock::spawn_inbox(self, &net.node) {
+                        net.set_unlock_inbox(task);
+                    }
                     if let Some(task) = sync::spawn_sync_loop(self, &net) {
                         net.set_sync(task);
                     }
@@ -335,6 +358,23 @@ impl MobileSession {
     /// Cached P2P/mailbox approval requests, without touching any mailbox.
     pub fn pending_approvals(&self, now_unix: u64) -> Result<Vec<MobilePendingApproval>> {
         crate::approve::p2p::pending_approvals(&self.state, now_unix)
+    }
+
+    /// Live cross-device remote unlock requests received over `deadbolt/unlock/1`.
+    pub fn pending_remote_unlocks(&self, now_unix: u64) -> Result<Vec<MobilePendingRemoteUnlock>> {
+        crate::net::unlock::pending_remote_unlocks(&self.state, now_unix)
+    }
+
+    /// Approves (after fresh Face ID verification) or denies a pending remote
+    /// unlock request over `deadbolt/unlock/1`.
+    pub fn decide_remote_unlock(
+        &self,
+        req_id: String,
+        allow: bool,
+        uv_verified: bool,
+        now_unix: u64,
+    ) -> Result<()> {
+        crate::net::unlock::decide_remote_unlock(&self.state, req_id, allow, uv_verified, now_unix)
     }
 }
 

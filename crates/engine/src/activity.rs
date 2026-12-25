@@ -42,10 +42,14 @@ pub fn tier(command: &Command) -> Tier {
         | C::BrowserFillFocus { .. }
         | C::BrowserProfile
         | C::BrowserFillStatus { .. }
-        | C::BrowserWatch => Tier::Always,
+        | C::BrowserWatch
+        | C::RemoteUnlockStatus => Tier::Always,
         C::Setup { .. }
         | C::Unlock { .. }
         | C::UnlockBiometric { .. }
+        | C::UnlockRemote { .. }
+        | C::RemoteUnlockEnable { .. }
+        | C::RemoteUnlockDisable
         | C::TouchIdSet { .. }
         | C::VaultCreate { .. }
         | C::VaultRename { .. }

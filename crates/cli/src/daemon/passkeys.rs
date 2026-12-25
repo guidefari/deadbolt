@@ -21,14 +21,14 @@ use crate::webauthn;
 /// Owns `passkey_prompt` for one ceremony: however the task ends, aborted
 /// included, the slot is cleared and the prompt cancelled, so Touch ID never
 /// stays wedged on a caller that went away.
-struct PasskeyPromptGuard<'a> {
+pub(super) struct PasskeyPromptGuard<'a> {
     slot: &'a Mutex<Option<Arc<biometric::CancelHandle>>>,
     cancel: Arc<biometric::CancelHandle>,
 }
 
 impl<'a> PasskeyPromptGuard<'a> {
     /// Takes the slot, or `None` when another ceremony already holds it.
-    fn claim(
+    pub(super) fn claim(
         slot: &'a Mutex<Option<Arc<biometric::CancelHandle>>>,
         cancel: Arc<biometric::CancelHandle>,
     ) -> Option<Self> {

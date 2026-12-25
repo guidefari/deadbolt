@@ -356,6 +356,7 @@ fn browser_ancestor(parent: &Ancestor) -> bool {
         "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         "Chromium.app/Contents/MacOS/Chromium",
         "Helium.app/Contents/MacOS/Helium",
+        "Ardia.app/Contents/MacOS/Ardia",
     ]
     .iter()
     .any(|bundle| path.ends_with(bundle))
@@ -693,6 +694,7 @@ pub(super) mod tests {
             "Microsoft Edge",
             "Chromium",
             "Helium",
+            "Ardia",
         ] {
             let path = format!("/Applications/{name}.app/Contents/MacOS/{name}");
             let (_, info) =

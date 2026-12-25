@@ -129,6 +129,10 @@ enum Commands {
         /// 8h, 1d, never). Default: `unlock_timeout` in config.toml, else never.
         #[arg(long)]
         timeout: Option<String>,
+        /// Request remote unlock approval from an enrolled peer device (e.g.
+        /// Mac Touch ID) instead of prompting for a passphrase.
+        #[arg(long)]
+        remote: bool,
     },
     /// DELETABLE(v1-migrate): remove once existing v1 users have migrated to v2.
     ///
@@ -185,6 +189,13 @@ enum Commands {
     TouchId {
         #[command(subcommand)]
         command: Option<TouchIdCommand>,
+    },
+    /// Enable, disable or check cross-device remote unlock (unlock this
+    /// headless device via Touch ID on another enrolled device).
+    #[command(name = "remote-unlock")]
+    RemoteUnlock {
+        #[command(subcommand)]
+        command: Option<RemoteUnlockCommand>,
     },
     #[command(flatten)]
     Item(items::ItemCommand),
@@ -447,7 +458,7 @@ enum DesktopCommand {
 #[derive(Subcommand)]
 enum BrowserCommand {
     /// Let the extension reach Deadbolt in Chrome, Brave, Arc, Edge,
-    /// Chromium or Helium (default: those installed here).
+    /// Chromium, Helium or Ardia (default: those installed here).
     Install {
         #[arg(long, value_enum)]
         browser: Vec<browser::Browser>,
@@ -558,6 +569,23 @@ enum TouchIdCommand {
     /// Disable Touch ID unlock and remove the enrolled key slot.
     Off,
     /// Show whether Touch ID unlock is available, enabled and ready.
+    Status,
+}
+
+#[derive(Subcommand)]
+enum RemoteUnlockCommand {
+    /// Enroll remote unlock for one or more peer devices (default: all active peers).
+    Enable {
+        /// Peer device names or id prefixes allowed to approve unlocks.
+        #[arg(long = "device", value_name = "DEVICE")]
+        devices: Vec<String>,
+        /// Expire the slot after this duration (e.g. 14d, 30d, never; default 30d).
+        #[arg(long)]
+        max_age: Option<String>,
+    },
+    /// Disable remote unlock and remove `device/remote-unlock.slot`.
+    Disable,
+    /// Show whether remote unlock is enabled and which devices can approve.
     Status,
 }
 
@@ -989,6 +1017,60 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
+        Commands::RemoteUnlock { command } => {
+            let status = client::ensure_running(&paths).await?;
+            match command.unwrap_or(RemoteUnlockCommand::Status) {
+                RemoteUnlockCommand::Enable { devices, max_age } => {
+                    if !status.initialized {
+                        bail!("this device is not set up; run `deadbolt init` or `deadbolt join`");
+                    }
+                    let max_age_secs = match max_age {
+                        Some(text) => {
+                            Some(config::parse_timeout(&text)?.map_or(0, |d| d.as_secs().max(1)))
+                        }
+                        None => None,
+                    };
+                    let info = request(
+                        &paths,
+                        Command::RemoteUnlockEnable {
+                            devices,
+                            max_age_secs,
+                        },
+                        from_stdin,
+                    )
+                    .await?
+                    .remote_unlock_status()?;
+                    let names: Vec<&str> =
+                        info.approvers.iter().map(|a| a.name.as_str()).collect();
+                    println!("remote-unlock enabled for: {}", names.join(", "));
+                }
+                RemoteUnlockCommand::Disable => {
+                    let reply = client::simple(&paths, Command::RemoteUnlockDisable).await?;
+                    reply::done(reply)?;
+                    println!("remote-unlock disabled");
+                }
+                RemoteUnlockCommand::Status => {
+                    let info = client::simple(&paths, Command::RemoteUnlockStatus)
+                        .await?
+                        .remote_unlock_status()?;
+                    if !info.enabled {
+                        println!("remote-unlock\tdisabled");
+                    } else if info.expired {
+                        println!("remote-unlock\texpired (unlock with passphrase and re-enable)");
+                    } else {
+                        let names: Vec<String> = info
+                            .approvers
+                            .iter()
+                            .map(|a| {
+                                let short: String = a.id.chars().take(8).collect();
+                                format!("{} ({short})", a.name)
+                            })
+                            .collect();
+                        println!("remote-unlock\tenabled\t{}", names.join(", "));
+                    }
+                }
+            }
+        }
         Commands::Init {
             name,
             device_name,
@@ -1131,7 +1213,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         }
-        Commands::Unlock { timeout } => {
+        Commands::Unlock { timeout, remote } => {
             let timeout_secs = match timeout {
                 Some(text) => Some(config::parse_timeout(&text)?.map_or(0, |d| d.as_secs().max(1))),
                 None => None,
@@ -1144,7 +1226,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 println!("unlocked");
                 return Ok(ExitCode::SUCCESS);
             }
-            let migrated = unlock(&paths, timeout_secs, from_stdin).await?;
+            let migrated = unlock(&paths, timeout_secs, from_stdin, remote).await?;
             // DELETABLE(v1-migrate)
             migrate::print(&migrated, false)?;
             println!("unlocked");
@@ -1224,7 +1306,12 @@ async fn unlock(
     paths: &Paths,
     timeout_secs: Option<u64>,
     from_stdin: bool,
+    force_remote: bool,
 ) -> Result<Vec<crate::protocol::MigratedVault>> {
+    if force_remote {
+        unlock_remote_cli(paths, timeout_secs).await?;
+        return Ok(Vec::new());
+    }
     if can_try_quick_unlock(from_stdin)
         && let Some(status) = client::status(paths).await
         && (!status.unlocked || timeout_secs.is_some())
@@ -1254,6 +1341,20 @@ async fn unlock(
             }
         }
     }
+    if !from_stdin
+        && config::env("DEADBOLT_PASSPHRASE").is_err()
+        && remote_unlock_ready(paths).await
+    {
+        match unlock_remote_cli(paths, timeout_secs).await {
+            Ok(()) => return Ok(Vec::new()),
+            Err(err) => {
+                if !prompt::interactive() {
+                    return Err(err);
+                }
+                eprintln!("{err:#}; falling back to passphrase.");
+            }
+        }
+    }
     let passphrase = prompt::passphrase(from_stdin, false)?;
     let reply = client::simple(
         paths,
@@ -1264,6 +1365,35 @@ async fn unlock(
     )
     .await?;
     Ok(migrate::migrated(reply))
+}
+
+async fn remote_unlock_ready(paths: &Paths) -> bool {
+    matches!(
+        client::simple(paths, Command::RemoteUnlockStatus).await,
+        Ok(Reply::RemoteUnlockStatus { status })
+            if status.enabled && !status.expired && !status.approvers.is_empty()
+    )
+}
+
+async fn unlock_remote_cli(paths: &Paths, timeout_secs: Option<u64>) -> Result<()> {
+    let reply = client::call(
+        paths,
+        Command::UnlockRemote { timeout_secs },
+        &mut |event| {
+            if let Event::RemoteUnlockPending {
+                code, approvers, ..
+            } = event
+            {
+                eprintln!(
+                    "Waiting for remote unlock approval on {} (code {code})...",
+                    approvers.join(", ")
+                );
+            }
+            Ok(None)
+        },
+    )
+    .await?;
+    reply::done(reply)
 }
 
 fn quick_unlock_reset_line(status: &crate::protocol::Status) -> &'static str {
@@ -1301,7 +1431,7 @@ async fn request_with(
     match client::call(paths, command.clone(), &mut *on_event).await {
         Err(error) if client::code(&error) == Some(ErrorCode::Locked) => {
             if prompt::interactive() {
-                let migrated = unlock(paths, None, from_stdin).await?;
+                let migrated = unlock(paths, None, from_stdin, false).await?;
                 // DELETABLE(v1-migrate): on stderr, beside this command's output.
                 migrate::print(&migrated, true)?;
                 client::call(paths, command, on_event).await
@@ -1311,6 +1441,12 @@ async fn request_with(
                     .is_some_and(|s| !s.unlocked && s.quick_unlock_ready)
             {
                 client::simple(paths, Command::UnlockBiometric { timeout_secs: None }).await?;
+                client::call(paths, command, on_event).await
+            } else if !from_stdin
+                && config::env("DEADBOLT_PASSPHRASE").is_err()
+                && remote_unlock_ready(paths).await
+            {
+                unlock_remote_cli(paths, None).await?;
                 client::call(paths, command, on_event).await
             } else {
                 Err(error)

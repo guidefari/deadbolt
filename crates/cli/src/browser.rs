@@ -40,17 +40,19 @@ pub enum Browser {
     Edge,
     Chromium,
     Helium,
+    Ardia,
     /// Every browser above, installed or not.
     All,
 }
 
-const BROWSERS: [Browser; 6] = [
+const BROWSERS: [Browser; 7] = [
     Browser::Chrome,
     Browser::Brave,
     Browser::Arc,
     Browser::Edge,
     Browser::Chromium,
     Browser::Helium,
+    Browser::Ardia,
 ];
 
 impl Browser {
@@ -62,6 +64,7 @@ impl Browser {
             Self::Edge => "Edge",
             Self::Chromium => "Chromium",
             Self::Helium => "Helium",
+            Self::Ardia => "Ardia",
             Self::All => "all",
         }
     }
@@ -79,6 +82,7 @@ impl Browser {
                 Self::Edge => "Microsoft Edge",
                 Self::Chromium => "Chromium",
                 Self::Helium => "net.imput.helium",
+                Self::Ardia => "com.ardia.browser/Chromium",
                 Self::All => return None,
             }))
         } else {
@@ -88,7 +92,7 @@ impl Browser {
                 Self::Edge => "microsoft-edge",
                 Self::Chromium => "chromium",
                 Self::Helium => "net.imput.helium",
-                Self::Arc | Self::All => return None,
+                Self::Arc | Self::Ardia | Self::All => return None,
             }))
         }
     }
@@ -101,7 +105,7 @@ impl Browser {
             Self::Edge => r"Software\Microsoft\Edge",
             Self::Brave => r"Software\BraveSoftware\Brave-Browser",
             Self::Chromium => r"Software\Chromium",
-            Self::Arc | Self::Helium | Self::All => return None,
+            Self::Arc | Self::Helium | Self::Ardia | Self::All => return None,
         };
         Some(format!(r"{vendor}\NativeMessagingHosts\{HOST_NAME}"))
     }
@@ -115,7 +119,7 @@ impl Browser {
             Self::Edge => r"Microsoft\Edge\User Data",
             Self::Brave => r"BraveSoftware\Brave-Browser\User Data",
             Self::Chromium => r"Chromium\User Data",
-            Self::Arc | Self::Helium | Self::All => return None,
+            Self::Arc | Self::Helium | Self::Ardia | Self::All => return None,
         };
         Some(local_app_data.join(rel))
     }
@@ -334,7 +338,9 @@ fn pick(chosen: &[Browser], dirs: &Dirs) -> Result<Vec<Browser>> {
             .filter(|b| dirs.data_dir(*b).is_some_and(|d| d.is_dir()))
             .collect();
         if installed.is_empty() {
-            bail!("found no Chrome, Brave, Arc, Edge, Chromium or Helium; name one with --browser");
+            bail!(
+                "found no Chrome, Brave, Arc, Edge, Chromium, Helium or Ardia; name one with --browser"
+            );
         }
         return Ok(installed);
     }
@@ -701,6 +707,11 @@ mod tests {
             path(&macos, Browser::Helium).unwrap(),
             format!("/Users/alex/Library/Application Support/net.imput.helium/{file}")
         );
+        assert_eq!(
+            path(&macos, Browser::Ardia).unwrap(),
+            format!("/Users/alex/Library/Application Support/com.ardia.browser/Chromium/{file}")
+        );
+        assert_eq!(path(&linux, Browser::Ardia), None);
         assert!(Dirs::from_vars(false, |_| None).is_err());
         assert!(Dirs::from_vars(false, |_| Some(String::new())).is_err());
     }

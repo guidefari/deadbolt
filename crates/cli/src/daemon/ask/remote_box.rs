@@ -163,15 +163,18 @@ impl Daemon {
     /// 1. Live `APPROVE_ALPN` P2P receiver (never touches HTTP or waits on storage).
     /// 2. Bounded, flight-cancellable remote mailbox poller.
     pub(in crate::daemon) fn start_approvals(self: &Arc<Self>) {
-        let Ok(rx) = self.with(|s| Ok(s.node.approval_inbox())) else {
+        let Ok((rx, unlock_rx)) = self.with(|s| Ok((s.node.approval_inbox(), s.node.unlock_inbox())))
+        else {
             return;
         };
         let p2p = AbortOnDrop(tokio::spawn(run_p2p_loop(self.clone(), rx)));
         let poll = AbortOnDrop(tokio::spawn(run_mailbox_loop(self.clone())));
+        let unlock = AbortOnDrop(tokio::spawn(self.clone().run_remote_unlock_loop(unlock_rx)));
         let mut tasks = lock(&self.ask.bg_tasks);
         tasks.clear();
         tasks.push(p2p);
         tasks.push(poll);
+        tasks.push(unlock);
     }
 
     /// Polls every mailbox concurrently, each bounded by one shared deadline

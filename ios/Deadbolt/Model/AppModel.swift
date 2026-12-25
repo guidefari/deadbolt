@@ -28,6 +28,7 @@ enum AutoSheet: Identifiable, Equatable {
     case otpLink(OtpLink)
     case credentialImport(CredentialImportRequest)
     case approval(MobilePendingApproval)
+    case remoteUnlock(MobilePendingRemoteUnlock)
     case main(MainSheet)
 
     var id: String {
@@ -36,6 +37,7 @@ enum AutoSheet: Identifiable, Equatable {
         case let .otpLink(link): "otp-\(link.id)"
         case let .credentialImport(request): "import-\(request.id)"
         case let .approval(approval): "approval-\(approval.reqId)"
+        case let .remoteUnlock(unlock): "remote-unlock-\(unlock.reqId)"
         case let .main(sheet): "main-\(sheet.rawValue)"
         }
     }
@@ -98,6 +100,9 @@ final class AppModel {
     private(set) var approvals: [MobilePendingApproval] = [] {
         didSet { if approvalRequest != nil { updatePresentations() } }
     }
+    private(set) var remoteUnlocks: [MobilePendingRemoteUnlock] = [] {
+        didSet { if remoteUnlockRequest != nil { updatePresentations() } }
+    }
     private(set) var approvalsError: String?
     private(set) var syncStatus: SyncStatus?
     private(set) var isSyncing = false
@@ -139,6 +144,8 @@ final class AppModel {
     /// A request MainTabs asked to open (new, picked from the banner, or a
     /// Shortcut's Review), until its sheet is up.
     private var approvalRequest: String?
+    /// A remote unlock request MainTabs asked to open until its sheet is up.
+    private var remoteUnlockRequest: String?
     /// Sheets MainTabs asked for, in order, until each is up.
     private var mainSheetRequests: [MainSheet] = []
     /// A pairing join is in flight: incoming links are ignored until it ends.
@@ -183,6 +190,7 @@ final class AppModel {
     /// retried before any unlock/setup, refusing to open a half-migrated store.
     private var migrationPending = false
     private var pollTask: Task<Void, Never>?
+    private var localPollTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     /// The quiet direct sync `checkPeersIfDue` runs; a sync waits for it.
     private var peerCheck: Task<[MobilePeerSyncResult]?, Never>?
@@ -654,6 +662,7 @@ final class AppModel {
         // What a Shortcut asked for never outlives a lock.
         pendingAction = nil
         approvalRequest = nil
+        remoteUnlockRequest = nil
         mainSheetRequests = []
         autoSheetCheck?.cancel()
         lockEpoch &+= 1
@@ -691,6 +700,7 @@ final class AppModel {
             vaults = []
             vaultsLoaded = false
             approvals = []
+            remoteUnlocks = []
             network = nil
             peerSync = []
         }
@@ -1011,6 +1021,10 @@ final class AppModel {
         if case let .approval(approval)? = autoSheet { approval } else { nil }
     }
 
+    var presentedRemoteUnlock: MobilePendingRemoteUnlock? {
+        if case let .remoteUnlock(unlock)? = autoSheet { unlock } else { nil }
+    }
+
     var presentedMainSheet: MainSheet? {
         if case let .main(sheet)? = autoSheet { sheet } else { nil }
     }
@@ -1022,6 +1036,13 @@ final class AppModel {
     func requestApproval(_ id: String) {
         guard presentedApproval?.reqId != id else { return }
         approvalRequest = id
+        updatePresentations()
+    }
+
+    /// MainTabs: open this remote unlock request once the screen is clear.
+    func requestRemoteUnlock(_ id: String) {
+        guard presentedRemoteUnlock?.reqId != id else { return }
+        remoteUnlockRequest = id
         updatePresentations()
     }
 
@@ -1043,6 +1064,7 @@ final class AppModel {
             autoSheetCheck?.cancel()
             switch shown {
             case let .approval(approval) where approvalRequest == approval.reqId: approvalRequest = nil
+            case let .remoteUnlock(unlock) where remoteUnlockRequest == unlock.reqId: remoteUnlockRequest = nil
             case let .main(sheet): mainSheetRequests.removeAll { $0 == sheet }
             default: break
             }
@@ -1071,6 +1093,7 @@ final class AppModel {
         // All but Join a vault need a vault, and MainTabs on screen.
         let tabs = unlocked && !vaults.isEmpty
         if let id = approvalRequest, !approvals.contains(where: { $0.reqId == id }) { approvalRequest = nil }
+        if let id = remoteUnlockRequest, !remoteUnlocks.contains(where: { $0.reqId == id }) { remoteUnlockRequest = nil }
         if preferences.autofillOffered { mainSheetRequests.removeAll { $0 == .autofillOffer } }
         switch autoSheet {
         case nil:
@@ -1092,6 +1115,8 @@ final class AppModel {
             .otpLink(otpLink)
         } else if let credentialImport {
             .credentialImport(credentialImport)
+        } else if let id = remoteUnlockRequest, let unlock = remoteUnlocks.first(where: { $0.reqId == id }) {
+            .remoteUnlock(unlock)
         } else if let id = approvalRequest, let approval = approvals.first(where: { $0.reqId == id }) {
             .approval(approval)
         } else if let sheet = mainSheetRequests.first(where: { $0 != .autofillOffer || pendingAction == nil }) {
@@ -1137,13 +1162,27 @@ final class AppModel {
     }
 
     private func startPolling() {
-        guard pollTask == nil, isActive, session != nil else { return }
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.checkPeersIfDue()
-                await self?.pollApprovals()
-                let pending = self?.approvals.isEmpty == false
-                try? await Task.sleep(for: AppModel.pollInterval(pending: pending))
+        guard isActive, session != nil else { return }
+        if pollTask == nil {
+            pollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    self?.checkPeersIfDue()
+                    await self?.pollApprovals()
+                    let pending = self?.approvals.isEmpty == false || self?.remoteUnlocks.isEmpty == false
+                    try? await Task.sleep(for: AppModel.pollInterval(pending: pending))
+                }
+            }
+        }
+        // In-memory direct P2P inbox check (zero network/mailbox I/O) so live
+        // `deadbolt/unlock/1` and `deadbolt/approve/1` requests appear within
+        // ~1.5 seconds of the iroh node receiving them.
+        if localPollTask == nil {
+            localPollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled else { break }
+                    await self?.pollLocalPending()
+                }
             }
         }
     }
@@ -1151,6 +1190,30 @@ final class AppModel {
     private func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        localPollTask?.cancel()
+        localPollTask = nil
+    }
+
+    func pollLocalPending() async {
+        guard let current = session else { return }
+        do {
+            let (directApprovals, unlocks) = try await run { session in
+                let direct = (try? session.pendingApprovals(nowUnix: 0)) ?? []
+                let unlocks = (try? session.pendingRemoteUnlocks(nowUnix: 0)) ?? []
+                return (direct, unlocks)
+            }
+            guard self.session === current else { return }
+            let now = UInt64(Date().timeIntervalSince1970)
+            remoteUnlocks = unlocks.filter { $0.expiresUnix > now }.sorted { $0.issuedUnix > $1.issuedUnix }
+            if !directApprovals.isEmpty {
+                var seen = Set(approvals.map(\.reqId))
+                let added = directApprovals.filter { $0.expiresUnix > now && seen.insert($0.reqId).inserted }
+                if !added.isEmpty {
+                    approvals = (approvals + added).filter { $0.expiresUnix > now }.sorted { $0.issuedUnix > $1.issuedUnix }
+                }
+            }
+        } catch {
+        }
     }
 
     func pollApprovals() async {
@@ -1159,7 +1222,7 @@ final class AppModel {
             // Requests reach this iPhone two ways: a vault's remote mailbox,
             // and directly from the asking device over iroh. A mailbox that
             // can't be reached doesn't hide the direct ones.
-            let (pending, mailboxError) = try await run { session in
+            let (pending, unlocks, mailboxError) = try await run { session in
                 var seen = Set<String>()
                 var mailbox: [MobilePendingApproval] = []
                 var mailboxError: String?
@@ -1171,12 +1234,14 @@ final class AppModel {
                     mailboxError = ErrorText.describe(error)
                 }
                 let direct = (try? session.pendingApprovals(nowUnix: 0)) ?? []
-                return ((mailbox + direct).filter { seen.insert($0.reqId).inserted }, mailboxError)
+                let unlocks = (try? session.pendingRemoteUnlocks(nowUnix: 0)) ?? []
+                return ((mailbox + direct).filter { seen.insert($0.reqId).inserted }, unlocks, mailboxError)
             }
             // Locked (or locked and unlocked again) meanwhile: not this session's list.
             guard self.session === current else { return }
             let now = UInt64(Date().timeIntervalSince1970)
             approvals = pending.filter { $0.expiresUnix > now }.sorted { $0.issuedUnix > $1.issuedUnix }
+            remoteUnlocks = unlocks.filter { $0.expiresUnix > now }.sorted { $0.issuedUnix > $1.issuedUnix }
             approvalsError = mailboxError
         } catch MobileError.Locked {
         } catch {
@@ -1241,6 +1306,30 @@ final class AppModel {
         }
         approvals.removeAll { $0.reqId == approval.reqId }
         show(allow ? "Allowed" : "Denied", symbol: allow ? "checkmark.shield.fill" : "xmark.shield.fill")
+    }
+
+    /// Approves (after a fresh Face ID check) or denies a cross-device remote
+    /// unlock request (`deadbolt/unlock/1`).
+    func decideRemoteUnlock(_ unlock: MobilePendingRemoteUnlock, allow: Bool) async throws {
+        let device = ApprovalDisplay.clean(unlock.targetDeviceName, limit: 80)
+            .replacingOccurrences(of: "\n", with: " ")
+        if allow {
+            _ = try await Biometrics.verify(
+                reason: String(localized: "Unlock \(device) (code \(unlock.verifyCode))")
+            )
+        }
+        let verified = allow
+        try await run {
+            try $0.decideRemoteUnlock(
+                reqId: unlock.reqId, allow: allow, uvVerified: verified, nowUnix: 0
+            )
+        }
+        remoteUnlocks.removeAll { $0.reqId == unlock.reqId }
+        if allow {
+            show(verbatim: "Unlocked \(device)", symbol: "lock.open.fill")
+        } else {
+            show("Denied", symbol: "xmark.shield.fill")
+        }
     }
 
     // MARK: - Sync and AutoFill

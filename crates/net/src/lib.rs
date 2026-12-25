@@ -48,6 +48,7 @@ mod qr;
 mod rendezvous;
 pub mod schedule;
 mod sync;
+pub mod unlock;
 
 pub use code::{CODE_WORDS, PairingCode};
 pub use error::{Error, HandlerError, Refusal, Result};
@@ -71,6 +72,10 @@ pub use sync::{INBOUND_SYNC_TIMEOUT, SyncConnection, SyncHandler, SyncOutcome};
 
 /// ALPN of cross-device approval messages. Gated on active vault membership.
 pub const APPROVE_ALPN: &[u8] = b"deadbolt/approve/1";
+
+/// ALPN of cross-device remote unlock requests. Authenticated by escrowed key
+/// + active vault membership of the requesting device inside the handler.
+pub const UNLOCK_ALPN: &[u8] = b"deadbolt/unlock/1";
 
 /// ALPN of the sync protocol. Membership-gated.
 pub const SYNC_ALPN: &[u8] = b"deadbolt/sync/1";

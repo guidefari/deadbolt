@@ -18,6 +18,7 @@ mod pair;
 mod pending;
 mod qr_guards;
 mod remote_durability;
+mod remote_unlock;
 mod sync;
 
 pub(crate) const NOW: u64 = 1_800_000_000;

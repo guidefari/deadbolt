@@ -2959,6 +2959,7 @@ fn browser_install_registers_the_host() {
                 ("Edge", "Microsoft Edge"),
                 ("Chromium", "Chromium"),
                 ("Helium", "net.imput.helium"),
+                ("Ardia", "com.ardia.browser/Chromium"),
             ]
         } else {
             &[

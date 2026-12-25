@@ -26,7 +26,7 @@ use tracing::{debug, warn};
 use zeroize::Zeroizing;
 
 use crate::{
-    APPROVE_ALPN, Membership, PAIR_ALPN, PeerId, Rendezvous, SYNC_ALPN,
+    APPROVE_ALPN, Membership, PAIR_ALPN, PeerId, Rendezvous, SYNC_ALPN, UNLOCK_ALPN,
     error::{Error, PAIRING_USED_REASON, Refusal, Result, close, refuse},
     fmt_id,
     sync::{
@@ -52,6 +52,10 @@ const MAX_INBOUND_HANDSHAKES: usize = 256;
 /// Concurrent inbound approval exchanges. Their own budget, so a burst of
 /// approval messages never takes a sync slot from a member.
 const MAX_INBOUND_APPROVALS: usize = 8;
+/// Concurrent inbound remote unlock requests and their pacing budget.
+const MAX_INBOUND_UNLOCKS: usize = 2;
+const UNLOCK_BURST: u32 = 4;
+const UNLOCK_EVERY: Duration = Duration::from_secs(15);
 /// Concurrent introductions ([`Membership::admits_introductions`]), each
 /// one session from a key no member vouched for yet: their own budget, so
 /// strangers never take a member's sync slot.
@@ -228,6 +232,7 @@ pub(crate) struct Inner {
     pub(crate) address_lookup: bool,
     pub(crate) rendezvous: Rendezvous,
     pub(crate) approvals: Arc<crate::approve::Inbox>,
+    pub(crate) unlocks: Arc<crate::unlock::Inbox>,
     accept_task: AbortOnDrop,
 }
 
@@ -278,6 +283,7 @@ impl Node {
                 SYNC_ALPN.to_vec(),
                 PAIR_ALPN.to_vec(),
                 APPROVE_ALPN.to_vec(),
+                UNLOCK_ALPN.to_vec(),
             ])
             .relay_mode(relay_mode)
             .hooks(GateHook(gate.clone()));
@@ -328,11 +334,13 @@ impl Node {
 
         let handler: Arc<dyn DynSyncHandler> = Arc::new(handler);
         let approvals = Arc::new(crate::approve::Inbox::default());
+        let unlocks = Arc::new(crate::unlock::Inbox::default());
         let accept_task = AbortOnDrop(n0_future::task::spawn(accept_loop(
             endpoint.clone(),
             gate.clone(),
             handler.clone(),
             approvals.clone(),
+            unlocks.clone(),
             Limits {
                 max_frame_len: config.max_frame_len,
                 session_timeout: config.inbound_sync_timeout,
@@ -350,6 +358,7 @@ impl Node {
                 address_lookup: config.address_lookup,
                 rendezvous: config.rendezvous,
                 approvals,
+                unlocks,
                 accept_task,
             }),
         })
@@ -477,6 +486,7 @@ async fn accept_loop(
     gate: Arc<Gate>,
     handler: Arc<dyn DynSyncHandler>,
     approvals: Arc<crate::approve::Inbox>,
+    unlocks: Arc<crate::unlock::Inbox>,
     limits: Limits,
 ) {
     let Limits {
@@ -490,6 +500,8 @@ async fn accept_loop(
     let handshakes = Arc::new(Semaphore::new(MAX_INBOUND_HANDSHAKES));
     let syncs = Arc::new(Semaphore::new(total));
     let approves = Arc::new(Semaphore::new(MAX_INBOUND_APPROVALS));
+    let unlock_sem = Arc::new(Semaphore::new(MAX_INBOUND_UNLOCKS));
+    let unlock_pace = Arc::new(Mutex::new(Pace::new(UNLOCK_BURST, UNLOCK_EVERY)));
     let introductions = Arc::new(Semaphore::new(MAX_INBOUND_INTRODUCTIONS));
     let pace = Arc::new(Mutex::new(Pace::new(
         INTRODUCTION_BURST,
@@ -518,8 +530,11 @@ async fn accept_loop(
                 let gate = gate.clone();
                 let handler = handler.clone();
                 let approvals = approvals.clone();
+                let unlocks = unlocks.clone();
                 let syncs = syncs.clone();
                 let approves = approves.clone();
+                let unlock_sem = unlock_sem.clone();
+                let unlock_pace = unlock_pace.clone();
                 let introductions = introductions.clone();
                 let pace = pace.clone();
                 tasks.spawn(async move {
@@ -575,6 +590,17 @@ async fn accept_loop(
                                 return;
                             };
                             crate::approve::serve(conn, approvals).await;
+                        }
+                        UNLOCK_ALPN => {
+                            let paced = unlock_pace
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take(Instant::now());
+                            let Some(_permit) = unlock_sem.try_acquire_owned().ok().filter(|_| paced) else {
+                                refuse(&conn, Refusal::Busy);
+                                return;
+                            };
+                            crate::unlock::serve(conn, unlocks).await;
                         }
                         PAIR_ALPN => match gate.route_pairing() {
                             Ok(tx) => {
@@ -753,7 +779,7 @@ impl Gate {
         match alpn {
             SYNC_ALPN => self.check_dial(peer).is_ok(),
             APPROVE_ALPN => self.check_approve_dial(peer).is_ok(),
-            PAIR_ALPN => true,
+            PAIR_ALPN | UNLOCK_ALPN => true,
             _ => false,
         }
     }
@@ -789,6 +815,9 @@ impl Gate {
                 if conn.side() == Side::Server {
                     st.pairing()?;
                 }
+                return Ok(());
+            }
+            UNLOCK_ALPN => {
                 return Ok(());
             }
             _ => return Err((close::PROTOCOL, b"unknown alpn")),

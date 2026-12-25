@@ -36,10 +36,15 @@ struct MainTabs: View {
         .tabViewSearchActivation(.searchTabSelection)
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: !model.approvals.isEmpty) {
-            ApprovalBanner(approvals: model.approvals) { model.requestApproval($0.reqId) }
+        .tabViewBottomAccessory(isEnabled: !model.approvals.isEmpty || !model.remoteUnlocks.isEmpty) {
+            ApprovalBanner(
+                approvals: model.approvals,
+                remoteUnlocks: model.remoteUnlocks,
+                open: { model.requestApproval($0.reqId) },
+                openUnlock: { model.requestRemoteUnlock($0.reqId) }
+            )
         }
-        // Both sheets here open by themselves, one at a time, once the
+        // Sheets here open by themselves, one at a time, once the
         // screen is clear (`AppModel.updatePresentations`).
         .sheet(item: Binding(
             get: { model.presentedApproval },
@@ -49,11 +54,22 @@ struct MainTabs: View {
             ApprovalSheetView(approval: approval)
                 .environment(model)
         }
+        .sheet(item: Binding(
+            get: { model.presentedRemoteUnlock },
+            set: { if $0 == nil, let shown = model.presentedRemoteUnlock { model.endAutoSheet(.remoteUnlock(shown)) } }
+        )) { unlock in
+            RemoteUnlockSheetView(unlock: unlock)
+                .environment(model)
+        }
         .sensoryFeedback(.warning, trigger: model.approvals.count) { old, new in new > old }
+        .sensoryFeedback(.warning, trigger: model.remoteUnlocks.count) { old, new in new > old }
         // A new request opens by itself once nothing else is on screen; the
         // banner above the tab bar brings it back after "Not now".
         .onChange(of: model.approvals.first?.reqId, initial: true) { _, newest in
             if let newest { model.requestApproval(newest) }
+        }
+        .onChange(of: model.remoteUnlocks.first?.reqId, initial: true) { _, newest in
+            if let newest { model.requestRemoteUnlock(newest) }
         }
         .focusedSceneValue(\.mainActions, MainActions(
             newItem: {
@@ -132,7 +148,11 @@ struct MainTabs: View {
         case .reviewApprovals:
             Task {
                 await model.pollApprovals()
-                if let newest = model.approvals.first { model.requestApproval(newest.reqId) }
+                if let newest = model.remoteUnlocks.first {
+                    model.requestRemoteUnlock(newest.reqId)
+                } else if let newest = model.approvals.first {
+                    model.requestApproval(newest.reqId)
+                }
             }
         case .lock:
             break

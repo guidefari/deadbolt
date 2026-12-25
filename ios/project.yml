@@ -6,7 +6,7 @@
 # DeadboltControls.appex links no Rust at all.
 name: Deadbolt
 options:
-  bundleIdPrefix: anomaly.deadbolt
+  bundleIdPrefix: com.guidefari.deadbolt
   deploymentTarget:
     iOS: "26.1"
   createIntermediateGroups: true
@@ -59,7 +59,7 @@ targets:
       - sdk: libresolv.tbd
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: anomaly.deadbolt.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios
         PRODUCT_NAME: Deadbolt
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -119,17 +119,17 @@ targets:
           - UIApplicationShortcutItemType: anomaly.deadbolt.ios.lock
             UIApplicationShortcutItemTitle: Lock
             UIApplicationShortcutItemIconSymbolName: lock
-        AppGroupIdentifier: group.anomaly.deadbolt.ios
-        KeychainAccessGroupSuffix: anomaly.deadbolt.ios.shared
-        PrivateKeychainAccessGroupSuffix: anomaly.deadbolt.ios
+        AppGroupIdentifier: group.com.guidefari.deadbolt.ios
+        KeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.shared
+        PrivateKeychainAccessGroupSuffix: com.guidefari.deadbolt.ios
         AppIdentifierPrefix: $(AppIdentifierPrefix)
     entitlements:
       path: Deadbolt/Deadbolt.entitlements
       properties:
-        com.apple.security.application-groups: [group.anomaly.deadbolt.ios]
+        com.apple.security.application-groups: [group.com.guidefari.deadbolt.ios]
         keychain-access-groups:
-          - $(AppIdentifierPrefix)anomaly.deadbolt.ios
-          - $(AppIdentifierPrefix)anomaly.deadbolt.ios.shared
+          - $(AppIdentifierPrefix)com.guidefari.deadbolt.ios
+          - $(AppIdentifierPrefix)com.guidefari.deadbolt.ios.shared
         com.apple.developer.authentication-services.autofill-credential-provider: true
         com.apple.developer.default-data-protection: NSFileProtectionComplete
         # Approval notifications (prototype, opt-in). Distribution signing
@@ -151,7 +151,7 @@ targets:
       - sdk: AuthenticationServices.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: anomaly.deadbolt.ios.autofill
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios.autofill
         PRODUCT_NAME: DeadboltAutoFill
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
@@ -161,8 +161,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSFaceIDUsageDescription: Deadbolt uses Face ID before it fills a password, passkey or code.
-        AppGroupIdentifier: group.anomaly.deadbolt.ios
-        KeychainAccessGroupSuffix: anomaly.deadbolt.ios.shared
+        AppGroupIdentifier: group.com.guidefari.deadbolt.ios
+        KeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.shared
         AppIdentifierPrefix: $(AppIdentifierPrefix)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
@@ -183,8 +183,8 @@ targets:
     entitlements:
       path: DeadboltAutoFill/DeadboltAutoFill.entitlements
       properties:
-        com.apple.security.application-groups: [group.anomaly.deadbolt.ios]
-        keychain-access-groups: [$(AppIdentifierPrefix)anomaly.deadbolt.ios.shared]
+        com.apple.security.application-groups: [group.com.guidefari.deadbolt.ios]
+        keychain-access-groups: [$(AppIdentifierPrefix)com.guidefari.deadbolt.ios.shared]
         com.apple.developer.authentication-services.autofill-credential-provider: true
         com.apple.developer.default-data-protection: NSFileProtectionComplete
 
@@ -239,7 +239,7 @@ targets:
       - sdk: SafariServices.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: anomaly.deadbolt.ios.safari
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios.safari
         PRODUCT_NAME: DeadboltSafari
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
@@ -249,8 +249,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSFaceIDUsageDescription: Deadbolt uses Face ID before it lists or fills logins in Safari.
-        AppGroupIdentifier: group.anomaly.deadbolt.ios
-        KeychainAccessGroupSuffix: anomaly.deadbolt.ios.shared
+        AppGroupIdentifier: group.com.guidefari.deadbolt.ios
+        KeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.shared
         AppIdentifierPrefix: $(AppIdentifierPrefix)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.Safari.web-extension
@@ -258,8 +258,8 @@ targets:
     entitlements:
       path: DeadboltSafari/DeadboltSafari.entitlements
       properties:
-        com.apple.security.application-groups: [group.anomaly.deadbolt.ios]
-        keychain-access-groups: [$(AppIdentifierPrefix)anomaly.deadbolt.ios.shared]
+        com.apple.security.application-groups: [group.com.guidefari.deadbolt.ios]
+        keychain-access-groups: [$(AppIdentifierPrefix)com.guidefari.deadbolt.ios.shared]
         com.apple.developer.default-data-protection: NSFileProtectionComplete
 
   # Control Center, Lock Screen and Action button controls. Its intents
@@ -276,7 +276,7 @@ targets:
       - sdk: AppIntents.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: anomaly.deadbolt.ios.controls
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios.controls
         PRODUCT_NAME: DeadboltControls
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
@@ -304,7 +304,7 @@ targets:
         embed: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: anomaly.deadbolt.ios.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios.tests
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Deadbolt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Deadbolt
         BUNDLE_LOADER: $(TEST_HOST)
     info:
