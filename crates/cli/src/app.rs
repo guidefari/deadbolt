@@ -381,7 +381,7 @@ fn spawn_reaped(program: &Path, args: &[&str]) -> bool {
 pub fn spawn_ask_host() -> bool {
     let macos = cfg!(target_os = "macos");
     let var = |name: &str| crate::config::env(name).ok();
-    if ui_opted_out(&var) || !graphical(macos || cfg!(windows), var) {
+    if !ask_host_allowed(macos || cfg!(windows), var) {
         return false;
     }
     let Ok(exe) = this_binary() else {
@@ -423,6 +423,10 @@ pub fn spawn_ask_host() -> bool {
             false
         }
     }
+}
+
+fn ask_host_allowed(native_desktop: bool, var: impl Fn(&str) -> Option<String>) -> bool {
+    !no_ui_in(&var) && graphical(native_desktop, var)
 }
 
 /// Removes `~/Applications/Deadbolt.app` when it's a link an npm install
@@ -514,6 +518,20 @@ fn launch_services(command: &mut Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_host_ignores_inherited_ssh_but_respects_explicit_ui_suppression() {
+        let env = |name: &str| (name == "SSH_CONNECTION").then(|| "remote".to_string());
+        assert!(ask_host_allowed(true, env));
+        assert!(!bare_opens_app(false, true, env));
+        assert!(!ask_host_allowed(false, env));
+        assert!(!ask_host_allowed(true, |name| {
+            (name == NO_UI).then(|| "1".to_string())
+        }));
+        assert!(ask_host_allowed(false, |name| {
+            (name == "WAYLAND_DISPLAY").then(|| "wayland-0".to_string())
+        }));
+    }
 
     fn env<'a>(vars: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<String> + 'a {
         |name| {
