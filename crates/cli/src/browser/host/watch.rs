@@ -257,7 +257,7 @@ pub(super) async fn watch(
             .await
             .ok()
             .flatten();
-    let mut extension = Box::pin(extension_versions(paths.config.clone(), seen, versions));
+    let mut extension = std::pin::pin!(extension_versions(paths.config.clone(), seen, versions));
     // A new manifest in the registered directory: the same word a daemon
     // coming back gives, so the browser asks hello and reloads onto it.
     macro_rules! new_extension {

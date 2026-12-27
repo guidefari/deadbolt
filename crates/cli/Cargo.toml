@@ -33,7 +33,6 @@ indexmap = "2.14"
 deadbolt-client = { path = "../client" }
 deadbolt-core = { path = "../core" }
 deadbolt-proto = { path = "../proto" }
-deadbolt-enclave = { path = "../enclave" }
 deadbolt-engine = { path = "../engine" }
 deadbolt-net = { path = "../net", features = ["application"] }
 deadbolt-os = { path = "../os" }
@@ -70,6 +69,9 @@ zip = { version = "9.1", default-features = false, features = ["deflate-flate2-z
 # DELETABLE(v1-migrate): the v1 store.redb's database and record cipher.
 redb = { version = "4.4", optional = true }
 chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"], optional = true }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+deadbolt-enclave = { path = "../enclave" }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process", "stdio", "system"] }

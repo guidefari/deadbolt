@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use deadbolt_core::approve::new_request_id;
 use deadbolt_core::remote_unlock::{
-    DEFAULT_TTL_SECS, RemoteUnlockRequest, SignedRemoteUnlockResponse,
-    UnlockDecisionPayload, VERSION, open_escrow, seal_escrow,
+    DEFAULT_TTL_SECS, RemoteUnlockRequest, SignedRemoteUnlockResponse, UnlockDecisionPayload,
+    VERSION, open_escrow, seal_escrow,
 };
 use deadbolt_core::{DeviceId, DeviceSecret, v2};
 use deadbolt_net::unlock::IncomingRemoteUnlock;
@@ -423,8 +423,7 @@ impl Daemon {
         let now_secs = now();
         if header.is_expired(now_secs) {
             let dir = self.paths.data.clone();
-            let _ = tokio::task::spawn_blocking(move || crate::disk::clear_remote_unlock(&dir))
-                .await;
+            drop(tokio::task::spawn_blocking(move || crate::disk::clear_remote_unlock(&dir)).await);
             return Err(fail(
                 ErrorCode::Failed,
                 "remote unlock slot expired; unlock with your passphrase and re-enable it",
@@ -446,13 +445,14 @@ impl Daemon {
         let expires_unix = issued_unix + DEFAULT_TTL_SECS;
 
         let approver_names: Vec<String> = header.approvers.iter().map(|a| a.name.clone()).collect();
-        let _ = conv
-            .event(Event::RemoteUnlockPending {
+        drop(
+            conv.event(Event::RemoteUnlockPending {
                 code: verify_code.clone(),
                 approvers: approver_names,
                 expires_unix,
             })
-            .await;
+            .await,
+        );
 
         let node_cfg = self.node_config(header.unlock_net_seed)?;
         let node = Node::spawn(node_cfg, Arc::new(|_: &[u8; 32]| false), NoopSync).await?;
@@ -467,10 +467,9 @@ impl Daemon {
             let mut wakes = BTreeSet::new();
             for approver in &header.approvers {
                 for stored in &approver.push_registrations {
-                    if let Some(reg) = deadbolt_core::PushRegistration::new(
-                        &stored.routing_id,
-                        &stored.relay_url,
-                    ) && reg.relay() == &origin
+                    if let Some(reg) =
+                        deadbolt_core::PushRegistration::new(&stored.routing_id, &stored.relay_url)
+                        && reg.relay() == &origin
                     {
                         wakes.insert(reg);
                     }
@@ -817,7 +816,7 @@ impl Daemon {
             more: 0,
         });
 
-        let _ = reply.send(resp);
+        drop(reply.send(resp));
     }
 
     /// Runs a live biometric check (Touch ID on macOS) without a client socket.
@@ -865,7 +864,7 @@ impl Daemon {
             res = &mut unseal => res,
             () = reply.closed() => {
                 cancel.cancel();
-                let _ = unseal.await;
+                drop(unseal.await);
                 drop(prompt);
                 return Ok(false);
             }

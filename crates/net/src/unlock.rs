@@ -133,11 +133,7 @@ pub(crate) async fn serve(conn: Connection, inbox: Arc<Inbox>) {
 
     let (reply_tx, reply_rx) = oneshot::channel();
     let sent = {
-        let tx = inbox
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let tx = inbox.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
         tx.is_some_and(|tx| {
             tx.try_send(IncomingRemoteUnlock {
                 request,
@@ -204,11 +200,7 @@ mod tests {
         async fn heads(&self, _: PeerId) -> Result<Vec<u8>, HandlerError> {
             Ok(Vec::new())
         }
-        async fn missing_for(
-            &self,
-            _: PeerId,
-            _: Vec<u8>,
-        ) -> Result<Outgoing<'_>, HandlerError> {
+        async fn missing_for(&self, _: PeerId, _: Vec<u8>) -> Result<Outgoing<'_>, HandlerError> {
             Ok(Box::new(std::iter::empty()))
         }
         async fn receive(
@@ -370,9 +362,11 @@ mod tests {
         let req_node = requester.clone();
         let approver_addr = approver.addr();
         let req_task = tokio::spawn(async move {
-            let _ = req_node
-                .request_remote_unlock(approver_addr, &signed, Duration::from_secs(60))
-                .await;
+            drop(
+                req_node
+                    .request_remote_unlock(approver_addr, &signed, Duration::from_secs(60))
+                    .await,
+            );
         });
 
         let mut incoming = n0_future::time::timeout(Duration::from_secs(5), inbox.recv())
