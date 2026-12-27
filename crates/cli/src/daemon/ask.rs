@@ -23,6 +23,7 @@ mod flow;
 mod fuzzy;
 mod hub;
 mod incoming;
+mod origin;
 mod remote_box;
 #[cfg(test)]
 #[cfg(unix)]
@@ -60,6 +61,7 @@ use crate::protocol::{
 };
 
 pub(in crate::daemon) use confirm::{Confirm, ConfirmSlot};
+pub(in crate::daemon) use origin::describe as caller_origin;
 use hub::*;
 
 /// How long an `Ask` waits for the person to answer.
@@ -460,7 +462,7 @@ fn app_bundle_name(path: &str) -> Option<&str> {
 fn friendly_process_name(name: &str) -> &str {
     if matches!(
         name.to_ascii_lowercase().as_str(),
-        "opencode" | "opencode-cli" | "opencode-pty"
+        "opencode" | "opencode-cli" | "opencode-pty" | ".opencode-wrapp"
     ) {
         "OpenCode"
     } else {

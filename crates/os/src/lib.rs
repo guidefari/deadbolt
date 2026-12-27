@@ -19,6 +19,8 @@ pub mod clipboard;
 pub mod code;
 #[cfg(windows)]
 pub mod console;
+#[cfg_attr(target_os = "macos", expect(unsafe_code))]
+pub mod cwd;
 pub mod fs;
 #[cfg(any(unix, windows))]
 pub mod ifaddrs;

@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use deadbolt_core::approve::new_request_id;
 use deadbolt_core::remote_unlock::{
-    DEFAULT_TTL_SECS, MAX_CALLER_BYTES, RemoteUnlockRequest, SignedRemoteUnlockResponse,
+    DEFAULT_TTL_SECS, RemoteUnlockRequest, SignedRemoteUnlockResponse,
     UnlockDecisionPayload, VERSION, open_escrow, seal_escrow,
 };
 use deadbolt_core::{DeviceId, DeviceSecret, v2};
@@ -207,30 +207,6 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 fn random_verify_code() -> Result<String> {
     let b = random_bytes::<1>()?;
     Ok(format!("{:02}", b[0] % 100))
-}
-
-fn caller_label(caller: &CallerInfo) -> String {
-    let raw = if let Some(prog) = caller.program.as_deref() {
-        let base = prog.rsplit(['/', '\\']).next().unwrap_or(prog);
-        if base.is_empty() {
-            "deadbolt".to_owned()
-        } else {
-            base.to_owned()
-        }
-    } else if !caller.label.trim().is_empty() {
-        caller.label.clone()
-    } else {
-        "deadbolt".to_owned()
-    };
-    let clean: String = raw
-        .chars()
-        .filter(|c| !deadbolt_core::approve::is_unsafe_display_char(*c))
-        .collect();
-    let trimmed = clean.trim();
-    if trimmed.is_empty() {
-        return "deadbolt".into();
-    }
-    deadbolt_core::approve::truncate_utf8(trimmed, MAX_CALLER_BYTES).to_owned()
 }
 
 impl Daemon {
@@ -464,7 +440,7 @@ impl Daemon {
         let req_kem = v2::KemSecret::generate()?;
         let req_kem_pk = *req_kem.public_key().as_bytes();
         let verify_code = random_verify_code()?;
-        let caller_name = caller_label(caller);
+        let caller_name = super::ask::caller_origin(caller);
         let now_ms = crate::config::wall_clock().as_millis() as u64;
         let issued_unix = now_ms / 1000;
         let expires_unix = issued_unix + DEFAULT_TTL_SECS;

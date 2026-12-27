@@ -196,8 +196,10 @@ impl Daemon {
         if matches!(decision, AskDecision::AllowOnce | AskDecision::AllowSession) {
             // Mandatory Touch ID user verification before signing an Allow response!
             let reason = format!(
-                "approve credential request from {} for {}",
-                remote.origin_name, remote.signed.request.destination
+                "approve a request from {} for {}, sent by {}",
+                remote.origin_name,
+                remote.signed.request.destination,
+                clean_text(&remote.signed.request.caller, 64, "an unnamed process")
             );
             let verified = self
                 .verify_user(conv, Verify::Required, &reason, None)

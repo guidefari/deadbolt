@@ -55,7 +55,7 @@ impl Daemon {
             &purpose,
             broker.vault.as_deref(),
         )?;
-        let caller_name = caller_display(caller);
+        let caller_name = origin::describe(caller);
         let scope = canonical_scope(&parsed, &canonical_dest, &broker.carried);
         let key = AskKey {
             caller: caller_session_key(caller),
@@ -216,7 +216,7 @@ impl Daemon {
             });
         };
         let reason = format!(
-            "allow {} to broker {} for {}",
+            "let {} use {} at {}",
             card.caller, info.service, card.destination
         );
         match self

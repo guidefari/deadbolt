@@ -294,7 +294,7 @@ impl Daemon {
             daemon: &self,
             id: id.clone(),
         };
-        let caller_name = caller_display(caller);
+        let caller_name = origin::describe(caller);
         let card = Card::new(
             &id,
             &caller_name,

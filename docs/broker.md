@@ -137,6 +137,8 @@ loopback host.
 deadbolt ask --service openai --item "OpenAI API" --for "run changelog eval" -- python eval.py
 ```
 
+The card, the biometric prompt and other devices name the caller with its last two folders and whether it came over SSH, for example `OpenCode in oss/gbfm over SSH`. Other members of a shared vault see it too. On Linux it is marked unverified. A request sent directly to another device is retried until that device acknowledges it or the ask ends.
+
 - **Allow once (`⏎`):** allows one brokered run.
 - **Allow 15m (`⌘⏎` / `⌃⏎`):** keeps an in-memory lease for 15 minutes, keyed by the caller's session, the daemon's unlock session, the request's scope (references, destination and carried header) and the items they resolved to. Locking wipes every lease.
 - **Deny (`esc`):** refuses the request (exit code 4) and enforces a 60-second silent cooldown for that route. Clicking away or letting the 60-second card lapse cancels without starting a cooldown.
