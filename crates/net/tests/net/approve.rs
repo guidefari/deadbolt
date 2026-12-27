@@ -46,3 +46,42 @@ async fn an_approval_reaches_a_peer_that_listens_late() {
 
     assert!(received.is_some());
 }
+
+#[tokio::test]
+async fn an_approval_reaches_every_peer_without_waiting_for_a_sleeping_one() {
+    let (a, b) = pair_of_members(&[], &[]).await;
+    let c = TestNode::new(Store::with(&[])).await;
+    a.members.add(c.id());
+    c.members.add(a.id());
+    let message = request();
+    let peers = [b.node.addr(), c.node.addr()];
+    let mut ready = b.node.approval_inbox();
+    let sending = a.node.deliver_approval(&peers, &message);
+    let receiving = async {
+        let immediate = tokio::time::timeout(Duration::from_secs(2), ready.recv()).await;
+        assert!(immediate.unwrap().is_some());
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(c.node.approval_inbox().recv().await.is_some());
+    };
+
+    within(async { tokio::join!(sending, receiving) }).await;
+}
+
+#[tokio::test]
+async fn cancelling_delivery_stops_retries_to_a_sleeping_peer() {
+    let (a, b) = pair_of_members(&[], &[]).await;
+    let message = request();
+    let peers = [b.node.addr()];
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        a.node.deliver_approval(&peers, &message),
+    )
+    .await;
+    assert!(result.is_err());
+    let mut inbox = b.node.approval_inbox();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), inbox.recv())
+            .await
+            .is_err()
+    );
+}

@@ -203,8 +203,16 @@ fn bun_install(root: &Path, installs: &str, fails: bool) -> (PathBuf, PathBuf) {
         if !copy.exists() {
             copy_deadbolt(&copy);
         }
+        let program = |name: &str| {
+            std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join(name))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("{name} is not on the test runner's PATH"))
+        };
         format!(
-            "/bin/rm -f '{exe}'; printf '#!/bin/sh\\nif [ \"$1\" = --version ]; then echo \"deadbolt {installs} (dev)\"; exit; fi\\nexec \"{copy}\" \"$@\"\\n' > '{exe}'; /bin/chmod 755 '{exe}'",
+            "'{rm}' -f '{exe}'; printf '#!/bin/sh\\nif [ \"$1\" = --version ]; then echo \"deadbolt {installs} (dev)\"; exit; fi\\nexec \"{copy}\" \"$@\"\\n' > '{exe}'; '{chmod}' 755 '{exe}'",
+            rm = program("rm").display(),
+            chmod = program("chmod").display(),
             exe = exe.display(),
             copy = copy.display()
         )
