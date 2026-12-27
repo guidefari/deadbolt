@@ -1,8 +1,9 @@
 export type Target = { token: string; environment: "sandbox" | "production" };
+export type EncryptedPreview = { routing_id: string; expires_unix: number; envelope: string };
 export type Operation =
   | { kind: "register"; hash: ArrayBuffer; target: Target }
   | { kind: "unregister"; hash: ArrayBuffer }
-  | { kind: "wake"; expires: number };
+  | { kind: "wake"; expires: number; preview?: EncryptedPreview };
 
 const hex32 = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
@@ -49,10 +50,15 @@ export async function handle(request: Request, run: (id: string, op: Operation) 
   const fields = Object.keys(body).length;
   let op: Operation;
   if (url.pathname === "/v1/wake") {
-    if (fields !== 2 || typeof body.expires_unix !== "number" || !Number.isSafeInteger(body.expires_unix)) {
+    const hasPreview = body.preview !== undefined;
+    if (fields !== (hasPreview ? 3 : 2) || typeof body.expires_unix !== "number" || !Number.isSafeInteger(body.expires_unix)
+        || (hasPreview && (typeof body.preview !== "string" || !/^[A-Za-z0-9_-]{1526}$/.test(body.preview)))) {
       return new Response(null, { status: 400 });
     }
     op = { kind: "wake", expires: body.expires_unix };
+    if (typeof body.preview === "string") {
+      op.preview = { routing_id: body.routing_id, expires_unix: body.expires_unix, envelope: body.preview };
+    }
   } else {
     const auth = request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/);
     if (!auth) return new Response(null, { status: 401 });

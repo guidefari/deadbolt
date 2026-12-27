@@ -180,7 +180,11 @@ fn push_registration_survives_a_concurrent_clear_and_a_spurious_kind() {
         (b, vb, a, va)
     };
     let item = record_id(own.id(), &owner.id());
-    let reg = crate::PushRegistration::new(&"ab".repeat(32), "https://push.example").unwrap();
+    let key = crate::v2::KemSecret::generate().unwrap();
+    let reg = crate::PushRegistration::new(&"ab".repeat(32), "https://push.example")
+        .unwrap()
+        .with_preview_key(&key.public_key().to_string())
+        .unwrap();
     own.transact(
         |w| w.set_push_registration(&owner, Some(&reg)),
         |_, _| Ok::<_, Error>(()),
@@ -199,6 +203,14 @@ fn push_registration_survives_a_concurrent_clear_and_a_spurious_kind() {
                         DataOp::ClearField {
                             item,
                             field: "push-registration-v1".into(),
+                        },
+                        DataOp::SetField {
+                            item,
+                            field: "notification-preview-public-v1".into(),
+                            value: crate::v2::FieldValue {
+                                kind: "secret".into(),
+                                value: "00".repeat(32),
+                            },
                         },
                     ],
                 )

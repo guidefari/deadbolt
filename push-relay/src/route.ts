@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import type { Operation, Target } from "./protocol";
+import type { EncryptedPreview, Operation, Target } from "./protocol";
 
 // The approval protocol allows 300 seconds plus 30 seconds of clock skew.
 const MAX_REMAINING_SECONDS = 330;
@@ -18,7 +18,7 @@ export type Registration = {
 // there is no await before the rate-limit reservation is persisted.
 export async function apply(
   load: () => Registration | undefined, save: (next: Registration, expiresAt?: number) => void | Promise<void>,
-  op: Operation, now: number, deliver: (target: Target, expires: number) => Promise<number>,
+  op: Operation, now: number, deliver: (target: Target, expires: number, preview?: EncryptedPreview) => Promise<number>,
 ): Promise<number> {
   const record = load();
   if (op.kind !== "wake") {
@@ -38,7 +38,9 @@ export async function apply(
   const count = record.usage?.day === day ? record.usage.count : 0;
   if (now < record.nextWake || count >= DAILY_WAKE_LIMIT) return 429;
   await save({ ...record, nextWake: now + WAKE_INTERVAL_SECONDS, usage: { day, count: count + 1 } });
-  const status = await deliver(record.target, op.expires);
+  const status = op.preview
+    ? await deliver(record.target, op.expires, op.preview)
+    : await deliver(record.target, op.expires);
   if (status === 410) {
     // APNs may reply after a fresh registration, even for the same token.
     const current = load();

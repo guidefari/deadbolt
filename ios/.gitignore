@@ -13,3 +13,5 @@ DeadboltSafari/Info.plist
 DeadboltSafari/DeadboltSafari.entitlements
 Tests/Info.plist
 DeadboltControls/Info.plist
+DeadboltNotifications/Info.plist
+DeadboltNotifications/DeadboltNotifications.entitlements

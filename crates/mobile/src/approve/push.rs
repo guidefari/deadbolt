@@ -5,6 +5,21 @@ use crate::types::{MobileError, Result};
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
 impl MobileSession {
+    pub fn set_push_preview_registration(
+        &self,
+        vault: String,
+        routing_id: String,
+        relay_url: String,
+        preview_public_key: String,
+    ) -> Result<()> {
+        let registration = PushRegistration::new(&routing_id, &relay_url)
+            .and_then(|reg| reg.with_preview_key(&preview_public_key))
+            .ok_or_else(|| MobileError::InvalidInput {
+                message: "invalid notification registration".into(),
+            })?;
+        self.write_push_registration(&vault, Some(&registration))
+    }
+
     /// Publish this device's address in this vault only, after relay registration.
     pub fn set_push_registration(
         &self,

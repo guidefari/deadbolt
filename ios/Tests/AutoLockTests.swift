@@ -186,6 +186,33 @@ final class AutoLockTests: XCTestCase {
     }
 
     @MainActor
+    func testNotificationReviewWaitsForARequestThatArrivesAfterUnlock() async throws {
+        let prefs = SecurityPreferences(defaults: defaults)
+        let model = AppModel(dataDir: dir, preferences: prefs, publishesAutoFill: false)
+        let created = await model.createDevice(
+            passphrase: "correct horse battery staple review", deviceName: "Test iPhone", enableFaceID: false
+        )
+        XCTAssertTrue(created)
+        _ = try await model.run { try $0.createVault(name: "personal") }
+        await model.reloadVaults()
+        await model.reviewApprovals()
+        XCTAssertNil(model.presentedApproval)
+
+        let now = UInt64(Date().timeIntervalSince1970)
+        let approval = MobilePendingApproval(
+            reqId: String(repeating: "1", count: 32), vaultId: "v", vaultName: "personal",
+            originDeviceId: "d", originDeviceName: "Laptop", caller: "OpenCode in oss/gbfm",
+            destination: "api.example.com", carried: "Bearer header", command: "bun run script",
+            purpose: "Test approval", isFuzzy: false, candidates: [], exactItems: [],
+            issuedUnix: now, expiresUnix: now + 90
+        )
+        model.demoSetApprovals([approval])
+        XCTAssertEqual(model.presentedApproval?.reqId, approval.reqId)
+        model.lock(animated: false)
+        XCTAssertNil(model.presentedApproval)
+    }
+
+    @MainActor
     func testUnsavedRecoveryKitFlagSurvivesLockWhileWordsDropFromMemory() async throws {
         let prefs = SecurityPreferences(defaults: defaults)
         let model = AppModel(dataDir: dir, preferences: prefs, clock: { 1_000 }, publishesAutoFill: false)

@@ -24,6 +24,36 @@ use crate::password::{
 };
 use crate::reader::{NewViewerPasskey, PackViewer};
 
+#[derive(uniffi::Record)]
+pub struct NotificationPreview {
+    pub title: String,
+    pub body: String,
+}
+
+#[uniffi::export]
+pub fn open_notification_preview(
+    private_key: Vec<u8>,
+    routing_id: String,
+    expires_unix: u64,
+    now_unix: u64,
+    envelope: String,
+) -> Option<NotificationPreview> {
+    let private_key = Zeroizing::new(private_key);
+    let bytes: &[u8; 32] = private_key.as_slice().try_into().ok()?;
+    let key = deadbolt_core::v2::KemSecret::from_bytes(bytes);
+    let preview = deadbolt_core::notification::Preview::open(
+        &key,
+        &routing_id,
+        expires_unix,
+        now_unix,
+        &envelope,
+    )?;
+    Some(NotificationPreview {
+        title: preview.title,
+        body: preview.body,
+    })
+}
+
 /// A login the user chose to save from the extension. Swift's copy of the
 /// password is its own; the viewer moves it into wiped memory at once.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]

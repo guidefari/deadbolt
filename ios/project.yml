@@ -51,6 +51,7 @@ targets:
       - target: DeadboltAutoFill
       - target: DeadboltSafari
       - target: DeadboltControls
+      - target: DeadboltNotifications
       - sdk: LocalAuthentication.framework
       - sdk: AuthenticationServices.framework
       - sdk: AVFoundation.framework
@@ -122,6 +123,7 @@ targets:
         AppGroupIdentifier: group.com.guidefari.deadbolt.ios
         KeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.shared
         PrivateKeychainAccessGroupSuffix: com.guidefari.deadbolt.ios
+        NotificationKeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.notifications
         AppIdentifierPrefix: $(AppIdentifierPrefix)
     entitlements:
       path: Deadbolt/Deadbolt.entitlements
@@ -130,11 +132,44 @@ targets:
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.guidefari.deadbolt.ios
           - $(AppIdentifierPrefix)com.guidefari.deadbolt.ios.shared
+          - $(AppIdentifierPrefix)com.guidefari.deadbolt.ios.notifications
         com.apple.developer.authentication-services.autofill-credential-provider: true
         com.apple.developer.default-data-protection: NSFileProtectionComplete
         # Approval notifications (prototype, opt-in). Distribution signing
         # switches it to production.
         aps-environment: development
+
+  DeadboltNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DeadboltNotifications
+      - path: Shared/NotificationPreviewKeyStore.swift
+      - path: Generated/Viewer
+        createIntermediateGroups: false
+    dependencies:
+      - framework: Generated/DeadboltViewer.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.guidefari.deadbolt.ios.notifications
+        PRODUCT_NAME: DeadboltNotifications
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: DeadboltNotifications/Info.plist
+      properties:
+        CFBundleDisplayName: Deadbolt Notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NotificationKeychainAccessGroupSuffix: com.guidefari.deadbolt.ios.notifications
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: DeadboltNotifications/DeadboltNotifications.entitlements
+      properties:
+        keychain-access-groups: [$(AppIdentifierPrefix)com.guidefari.deadbolt.ios.notifications]
 
   DeadboltAutoFill:
     type: app-extension
@@ -142,6 +177,7 @@ targets:
     sources:
       - path: DeadboltAutoFill
       - path: Shared
+        excludes: [NotificationPreviewKeyStore.swift]
       - path: Generated/Viewer
         createIntermediateGroups: false
     dependencies:
@@ -321,6 +357,7 @@ schemes:
         DeadboltAutoFill: all
         DeadboltSafari: all
         DeadboltControls: all
+        DeadboltNotifications: all
         DeadboltTests: [test]
     test:
       config: Debug

@@ -9,10 +9,12 @@ use super::{Author, DeviceId, Error, ItemId, Vault, VaultId, VaultWrite, v2};
 pub struct PushRegistration {
     relay: Url,
     routing_id: String,
+    preview_key: Option<[u8; 32]>,
 }
 
 impl PushRegistration {
     pub const FIELD: &'static str = "push-registration-v1";
+    const PREVIEW_FIELD: &'static str = "notification-preview-public-v1";
 
     pub fn new(routing_id: &str, relay_url: &str) -> Option<Self> {
         if routing_id.len() != 64 || crate::unhex::<32>(routing_id).is_err() {
@@ -21,6 +23,7 @@ impl PushRegistration {
         Some(Self {
             relay: Self::relay_origin(relay_url)?,
             routing_id: routing_id.to_owned(),
+            preview_key: None,
         })
     }
 
@@ -49,6 +52,15 @@ impl PushRegistration {
     pub fn routing_id(&self) -> &str {
         &self.routing_id
     }
+
+    pub fn with_preview_key(mut self, key: &str) -> Option<Self> {
+        self.preview_key = Some(crate::unhex::<32>(key).ok()?);
+        Some(self)
+    }
+
+    pub fn preview_key(&self) -> Option<v2::KemPublic> {
+        self.preview_key.map(v2::KemPublic::from_bytes)
+    }
 }
 
 pub(super) fn record_id(vault: VaultId, device: &DeviceId) -> ItemId {
@@ -66,11 +78,11 @@ impl Vault {
         &self.push_records
     }
 
-    fn own_registration_field(&self, device: &DeviceId) -> Option<&v2::FieldValue> {
+    fn own_push_field(&self, device: &DeviceId, field: &str) -> Option<&v2::FieldValue> {
         let state = self.state.items.get(&record_id(self.id(), device))?;
         state
             .fields
-            .get(PushRegistration::FIELD)?
+            .get(field)?
             .writes()
             .iter()
             .rev()
@@ -83,12 +95,17 @@ impl Vault {
         if !self.is_member(&self.me) || !self.is_member(device) || !self.parked().is_empty() {
             return None;
         }
-        let field = self.own_registration_field(device)?;
+        let field = self.own_push_field(device, PushRegistration::FIELD)?;
         if field.kind != "secret" || field.value.len() > 64 + 1 + 2048 {
             return None;
         }
         let (id, relay) = field.value.split_once('\n')?;
-        PushRegistration::new(id, relay)
+        let reg = PushRegistration::new(id, relay)?;
+        match self.own_push_field(device, PushRegistration::PREVIEW_FIELD) {
+            Some(key) if key.kind == "secret" => reg.with_preview_key(&key.value),
+            Some(_) => None,
+            None => Some(reg),
+        }
     }
 }
 
@@ -101,7 +118,10 @@ impl VaultWrite<'_> {
     ) -> Result<(), Error> {
         let device = author.id();
         let item = record_id(self.id(), &device);
-        if self.own_registration_field(&device).is_none() && registration.is_none()
+        if self
+            .own_push_field(&device, PushRegistration::FIELD)
+            .is_none()
+            && registration.is_none()
             || registration.is_some() && self.push_registration(&device).as_ref() == registration
         {
             return Ok(());
@@ -118,7 +138,21 @@ impl VaultWrite<'_> {
             },
             None => v2::DataOp::ClearField { item, field },
         };
-        self.seal(author, vec![op])?;
+        let preview = match registration.and_then(|reg| reg.preview_key) {
+            Some(key) => v2::DataOp::SetField {
+                item,
+                field: PushRegistration::PREVIEW_FIELD.into(),
+                value: v2::FieldValue {
+                    kind: "secret".into(),
+                    value: crate::hex(&key),
+                },
+            },
+            None => v2::DataOp::ClearField {
+                item,
+                field: PushRegistration::PREVIEW_FIELD.into(),
+            },
+        };
+        self.seal(author, vec![op, preview])?;
         Ok(())
     }
 }

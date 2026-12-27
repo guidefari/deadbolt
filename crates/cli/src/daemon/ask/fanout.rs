@@ -100,6 +100,14 @@ impl Daemon {
         }
 
         let req_hash = signed.request.request_hash();
+        let device_name = self
+            .with(|s| Ok(s.meta.device_name.clone()))
+            .unwrap_or_else(|_| "Another device".into());
+        let preview = deadbolt_core::notification::Preview::credential(
+            &device_name,
+            &signed.request.caller,
+            &signed.request.destination,
+        );
         let cancel = CancelSignal::new();
         let peers = planes.peers().to_vec();
         // The task waits for `start` so nothing is published unless the flight
@@ -117,8 +125,11 @@ impl Daemon {
             let mut hints = tokio::task::JoinSet::new();
             for reg in wakes {
                 let expires = task_signed.request.expires_unix;
+                let preview = preview.clone();
                 hints.spawn(async move {
-                    if !deadbolt_remote::push::wake(&reg, expires).await {
+                    if !deadbolt_remote::push::wake_with_preview(&reg, expires, Some(&preview))
+                        .await
+                    {
                         tracing::debug!("approval wake was not accepted");
                     }
                 });

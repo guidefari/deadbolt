@@ -11,6 +11,55 @@ use super::{NOW, field, mem_remote, pair_vault_over_remote, test_session};
 use crate::{MobileApprovalChoice, MobileError};
 
 #[test]
+fn notification_registration_publishes_only_the_preview_public_key_and_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = test_session(dir.path(), "Phone");
+    let created = phone.create_vault("personal".into()).unwrap();
+    let vault = created.vault.id;
+    let key = KemSecret::generate().unwrap();
+    let route = "ab".repeat(32);
+    let relay = "https://push.example/";
+    phone
+        .set_push_preview_registration(
+            vault.clone(),
+            route.clone(),
+            relay.into(),
+            key.public_key().to_string(),
+        )
+        .unwrap();
+    assert!(
+        phone
+            .set_push_preview_registration(
+                vault.clone(),
+                route.clone(),
+                relay.into(),
+                "invalid-key".into(),
+            )
+            .is_err()
+    );
+    {
+        let state = phone.lock_inner().unwrap();
+        let id = state.engine.resolve(Some(&vault)).unwrap();
+        let held = state.engine.held(&id).unwrap();
+        let registration = held.push_registration(&state.engine.id).unwrap();
+        assert_eq!(registration.routing_id(), route);
+        assert!(registration.preview_key() == Some(key.public_key()));
+        assert!(held.items().is_empty());
+    }
+    phone.clear_push_registration(vault.clone()).unwrap();
+    let state = phone.lock_inner().unwrap();
+    let id = state.engine.resolve(Some(&vault)).unwrap();
+    assert!(
+        state
+            .engine
+            .held(&id)
+            .unwrap()
+            .push_registration(&state.engine.id)
+            .is_none()
+    );
+}
+
+#[test]
 fn cross_device_approvals_enforce_uv_irreversible_invalidation_eviction_and_fuzzy_ranking() {
     let (store, cfg) = mem_remote("mobile-approvals");
     let mac_keys = DeviceKeys::from_seed(&[0x61; 32]);

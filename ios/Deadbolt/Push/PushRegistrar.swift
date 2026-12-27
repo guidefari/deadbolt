@@ -8,8 +8,8 @@ import UserNotifications
 /// and each vault publishes its own, so another device that asks for a
 /// secret can wake this one. A vault's ID changes when this iPhone removes a
 /// device from it (`rotate`), without touching the other vaults. The push
-/// only says a device is asking; it carries nothing from the request and
-/// can't approve anything.
+/// carries an optional encrypted display preview, never a secret, and can't
+/// approve anything. Its per-route keys live in a notification-only group.
 ///
 /// Non-secret state (on, relay address, routing IDs, last token) lives in
 /// `UserDefaults`; the registration secret, which owns every route at the
@@ -182,6 +182,7 @@ final class PushRegistrar {
                 }
             }
             let uncleared = await clearRoutes(model.vaults.map(\.id), model: model)
+            for route in all { NotificationPreviewKeyStore.remove(routingId: route) }
             model.scheduleAutofillRefresh(syncRemote: true)
             for key in [Key.enabled, Key.routes, Key.legacyRoutingId, Key.token, Key.registeredAt] {
                 defaults.removeObject(forKey: key)
@@ -206,6 +207,7 @@ final class PushRegistrar {
             for routingId in Set(retired) {
                 do {
                     try await PushRelay.unregister(origin: origin, routingId: routingId, secret: secret)
+                    NotificationPreviewKeyStore.remove(routingId: routingId)
                 } catch {
                     left.append(routingId)
                 }
@@ -332,6 +334,7 @@ final class PushRegistrar {
         for routingId in Set(retired) {
             do {
                 try await PushRelay.unregister(origin: registration.origin, routingId: routingId, secret: registration.secret)
+                NotificationPreviewKeyStore.remove(routingId: routingId)
             } catch {
                 left.append(routingId)
             }
@@ -342,12 +345,20 @@ final class PushRegistrar {
     /// Writes each vault's routing ID into it. Fails only when no vault took one.
     private func publish(_ routes: [String: String], relay: String, model: AppModel) async throws {
         guard !routes.isEmpty else { return }
+        var publicKeys: [String: String] = [:]
+        for route in routes.values {
+            publicKeys[route] = try NotificationPreviewKeyStore.publicKey(routingId: route)
+        }
+        let keys = publicKeys
         try await model.run { session in
             var published = 0
             var firstError: Error?
             for (vault, routingId) in routes {
                 do {
-                    try session.setPushRegistration(vault: vault, routingId: routingId, relayUrl: relay)
+                    guard let key = keys[routingId] else { continue }
+                    try session.setPushPreviewRegistration(
+                        vault: vault, routingId: routingId, relayUrl: relay, previewPublicKey: key
+                    )
                     published += 1
                 } catch {
                     firstError = firstError ?? error

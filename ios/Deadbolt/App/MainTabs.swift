@@ -147,12 +147,7 @@ struct MainTabs: View {
             model.requestSheet(.generator)
         case .reviewApprovals:
             Task {
-                await model.pollApprovals()
-                if let newest = model.remoteUnlocks.first {
-                    model.requestRemoteUnlock(newest.reqId)
-                } else if let newest = model.approvals.first {
-                    model.requestApproval(newest.reqId)
-                }
+                await model.reviewApprovals()
             }
         case .lock:
             break

@@ -96,6 +96,8 @@ impl From<&StoredPeerAddr> for PeerAddr {
 struct StoredPushRegistration {
     routing_id: String,
     relay_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview_public_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +115,8 @@ struct EnrolledApprover {
 struct RemoteUnlockSlotHeader {
     version: u8,
     target_device: String,
+    #[serde(default)]
+    target_name: String,
     #[serde(with = "hex16")]
     slot_id: [u8; 16],
     created_at: u64,
@@ -362,6 +366,7 @@ impl Daemon {
                     .map(|reg| StoredPushRegistration {
                         routing_id: reg.routing_id().to_owned(),
                         relay_url: reg.relay().to_string(),
+                        preview_public_key: reg.preview_key().map(|key| key.to_string()),
                     })
                     .collect();
                 approvers.push(EnrolledApprover {
@@ -376,6 +381,7 @@ impl Daemon {
             let header = RemoteUnlockSlotHeader {
                 version: VERSION,
                 target_device: s.id.to_string(),
+                target_name: s.meta.device_name.clone(),
                 slot_id,
                 created_at,
                 max_age_secs: effective_max_age,
@@ -467,8 +473,13 @@ impl Daemon {
             let mut wakes = BTreeSet::new();
             for approver in &header.approvers {
                 for stored in &approver.push_registrations {
-                    if let Some(reg) =
+                    let registration =
                         deadbolt_core::PushRegistration::new(&stored.routing_id, &stored.relay_url)
+                            .and_then(|reg| match &stored.preview_public_key {
+                                Some(key) => reg.with_preview_key(key),
+                                None => Some(reg),
+                            });
+                    if let Some(reg) = registration
                         && reg.relay() == &origin
                     {
                         wakes.insert(reg);
@@ -476,8 +487,17 @@ impl Daemon {
                 }
             }
             for reg in wakes {
+                let name = if header.target_name.is_empty() {
+                    "Another device"
+                } else {
+                    &header.target_name
+                };
+                let preview =
+                    deadbolt_core::notification::Preview::unlock(name, &caller_name, &verify_code);
                 wake_tasks.spawn(async move {
-                    if !deadbolt_remote::push::wake(&reg, expires_unix).await {
+                    if !deadbolt_remote::push::wake_with_preview(&reg, expires_unix, Some(&preview))
+                        .await
+                    {
                         debug!("remote unlock wake was not accepted");
                     }
                 });
@@ -729,10 +749,11 @@ impl Daemon {
                 &req.escrow,
             )?;
             let info = s.device_info(&req.target_device, &HashSet::new());
-            let target_name = info
-                .name
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| short_id(req.target_device));
+            let target_name = super::ask::clean_text(
+                info.name.as_deref().unwrap_or(""),
+                80,
+                &short_id(req.target_device),
+            );
             Ok((unlock_key, target_name))
         });
         let Ok((unlock_key, target_name)) = prepared else {
@@ -747,7 +768,7 @@ impl Daemon {
         }
 
         let reason = format!(
-            "unlock {target_name} (code {}) — requested by {}",
+            "unlock {target_name} (code {}): requested by {}",
             req.verify_code, req.caller
         );
         let mut reply = incoming.reply;

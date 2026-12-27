@@ -1,4 +1,4 @@
-import { smallJson, type Target } from "./protocol";
+import { smallJson, type EncryptedPreview, type Target } from "./protocol";
 
 export interface APNs {
   APNS_MODE: string;
@@ -40,7 +40,7 @@ async function providerToken(env: APNs) {
   return token;
 }
 
-export async function send(env: APNs, target: Target, expires: number, transport: typeof fetch = fetch): Promise<number> {
+export async function send(env: APNs, target: Target, expires: number, transport: typeof fetch = fetch, preview?: EncryptedPreview): Promise<number> {
   const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
   const headers = {
     "apns-topic": env.APNS_TOPIC,
@@ -57,7 +57,17 @@ export async function send(env: APNs, target: Target, expires: number, transport
   if (env.APNS_MODE !== "send") return 503;
   const authorization = "bearer " + await providerToken(env);
   const result = await transport("https://" + host + "/3/device/" + target.token, {
-    method: "POST", headers: { ...headers, authorization }, body: JSON.stringify(payload),
+    method: "POST", headers: { ...headers, authorization },
+    body: JSON.stringify(preview
+      ? {
+          aps: {
+            alert: { title: "Deadbolt", body: payload.aps.alert },
+            category: payload.aps.category,
+            "mutable-content": 1,
+          },
+          deadbolt_preview: preview,
+        }
+      : payload),
     redirect: "manual", signal: AbortSignal.timeout(5000),
   });
   // No APNs body, token, routable address, or provider credential enters logs or replies.

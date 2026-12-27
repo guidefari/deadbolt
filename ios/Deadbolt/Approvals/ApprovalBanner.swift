@@ -35,6 +35,7 @@ struct ApprovalBanner: View {
 
     private func newestUnlock(_ unlock: MobilePendingRemoteUnlock) -> some View {
         let device = ApprovalDisplay.clean(unlock.targetDeviceName, limit: 80)
+        let caller = ApprovalDisplay.clean(unlock.caller, limit: 64)
         return Button {
             openUnlock(unlock)
         } label: {
@@ -51,7 +52,7 @@ struct ApprovalBanner: View {
                         Text(device)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Text("wants to unlock · code \(unlock.verifyCode)")
+                        Text("“\(caller)” · unlock code \(unlock.verifyCode)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -72,12 +73,14 @@ struct ApprovalBanner: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Unlock \(device), code \(unlock.verifyCode)")
+        .accessibilityLabel("Unlock \(device), code \(unlock.verifyCode), requested by \(caller)")
         .accessibilityHint("Opens the unlock request")
     }
 
     private func newest(_ approval: MobilePendingApproval) -> some View {
         let device = ApprovalDisplay.clean(approval.originDeviceName, limit: 80)
+        let caller = ApprovalDisplay.clean(approval.caller, limit: 64)
+        let destination = ApprovalDisplay.clean(approval.destination, limit: 160)
         return Button {
             open(approval)
         } label: {
@@ -94,7 +97,7 @@ struct ApprovalBanner: View {
                         Text(device)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Text("is asking for a secret")
+                        Text("“\(caller)” · \(destination)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -115,7 +118,7 @@ struct ApprovalBanner: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(ApprovalDisplay(approval).headline)
+        .accessibilityLabel("\(ApprovalDisplay(approval).headline), requested by \(caller), destination \(destination)")
         .accessibilityHint("Opens the request")
     }
 
@@ -127,7 +130,7 @@ struct ApprovalBanner: View {
                     openUnlock(unlock)
                 } label: {
                     Text("Unlock \(ApprovalDisplay.clean(unlock.targetDeviceName, limit: 80))")
-                    Text("Code \(unlock.verifyCode)")
+                    Text("Code \(unlock.verifyCode) · “\(ApprovalDisplay.clean(unlock.caller, limit: 64))”")
                 }
             }
             ForEach(approvals, id: \.reqId) { request in
@@ -135,7 +138,7 @@ struct ApprovalBanner: View {
                     open(request)
                 } label: {
                     Text(ApprovalDisplay.clean(request.originDeviceName, limit: 80))
-                    Text(ApprovalDisplay(request).subheadline)
+                    Text("\(ApprovalDisplay(request).subheadline) · “\(ApprovalDisplay.clean(request.caller, limit: 64))”")
                 }
             }
         } label: {

@@ -31,6 +31,7 @@ pub mod health;
 pub mod id;
 pub mod item;
 pub mod listing;
+pub mod notification;
 pub mod ops;
 pub mod par;
 pub mod passkeys;

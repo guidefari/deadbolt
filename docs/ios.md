@@ -278,11 +278,27 @@ vault-list change. Anything that fails undoes what came before it.
   secret. The registration secret is a device-only Keychain item in the
   private group, without Face ID, readable after first unlock so a changed
   APNs token can be re-registered at launch.
-- **What the push says:** always "A device is asking for a secret"
+- **What the push says:** "A device is asking for a secret" by default
   (category `DEADBOLT_APPROVAL`, with a **Review** action). It approves
   nothing. A tap or Review opens the app, which waits for unlock, polls, and
   opens the newest request. In the foreground the banner shows only while
   locked.
+- **Private previews:** the notification service extension can replace the
+  generic banner with the asking device, caller/project folder, destination
+  or remote-unlock verification code. Each route has a separate X25519 preview
+  key, stored after first device unlock in the notification-only Keychain
+  group. The extension has no vault Keychain group or App Group entitlement.
+  Senders use the existing `X25519Wrap` and XChaCha20-Poly1305 primitives,
+  padding the preview to 1,024 bytes and binding its routing ID and expiry.
+  The relay and APNs carry only ciphertext. Missing keys, expired or malformed
+  envelopes and extension failures leave the generic banner intact.
+  Previews are informational, not verified approval requests: opening the app
+  still fetches and verifies the signed request, and Allow still needs fresh
+  biometrics. The public preview key cannot unlock a vault or approve a request.
+  Turning notifications off removes local preview keys; rotating a route creates
+  a new key. Existing desktop remote-unlock enrollments keep their cached wake
+  addresses: re-enable remote unlock after the phone publishes its preview key
+  to include previews in those locked-device requests.
 - The relay keeps a route for 90 days from registration, allows one wake
   every 10 seconds and 200 a day per route, and keeps a removed route's
   ownership for 30 days. Debug builds take `-pushTestToken <hex>` in place of

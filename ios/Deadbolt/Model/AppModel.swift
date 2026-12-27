@@ -3,81 +3,6 @@ import Observation
 import SwiftUI
 import UIKit
 
-enum AppPhase: Equatable {
-    case starting, welcome, locked, unlocked
-}
-
-/// How a Face ID change ended: done, the user cancelled the prompt, iOS
-/// interrupted it (a call, the app leaving), or an error to show where the
-/// change was asked for.
-enum FaceIDChange: Equatable {
-    case done, cancelled, interrupted
-    case failed(String)
-}
-
-struct Toast: Identifiable, Equatable {
-    let id = UUID()
-    let message: String
-    var symbol = "checkmark.circle.fill"
-}
-
-/// A sheet that opens without a tap on what's on screen: one at a time,
-/// under `AppModel.updatePresentations`'s rule.
-enum AutoSheet: Identifiable, Equatable {
-    case pairing(PairingLink)
-    case otpLink(OtpLink)
-    case credentialImport(CredentialImportRequest)
-    case approval(MobilePendingApproval)
-    case remoteUnlock(MobilePendingRemoteUnlock)
-    case main(MainSheet)
-
-    var id: String {
-        switch self {
-        case let .pairing(link): "pairing-\(link.id)"
-        case let .otpLink(link): "otp-\(link.id)"
-        case let .credentialImport(request): "import-\(request.id)"
-        case let .approval(approval): "approval-\(approval.reqId)"
-        case let .remoteUnlock(unlock): "remote-unlock-\(unlock.reqId)"
-        case let .main(sheet): "main-\(sheet.rawValue)"
-        }
-    }
-}
-
-/// A sheet MainTabs opens by itself: what a Shortcut, quick action or
-/// control asked for, or the first-run AutoFill offer.
-enum MainSheet: String, Identifiable, Equatable {
-    case generator, scanCode, autofillOffer
-
-    var id: String { rawValue }
-}
-
-struct SyncStatus: Equatable {
-    var finishedAt: Date
-    var drained: UInt32
-    var rejected: UInt32
-    var pulled: UInt32
-    var pushed: UInt32
-    var anomalies: [String]
-    var failures: [String]
-    var packExpiry: Date?
-    /// Other devices this sync asked directly, and how many answered.
-    var devicesTried = 0
-    var devicesReached = 0
-    /// A vault's remote store was part of this sync.
-    var usedRemote = false
-
-    /// A manual sync's toast: plain "Synced" only when everything it tried
-    /// worked. No other devices and no remote is nothing to report.
-    var summary: LocalizedStringResource {
-        if !failures.isEmpty || !anomalies.isEmpty { return "Synced with problems" }
-        guard !isClean else { return "Synced" }
-        if devicesReached == 0, !usedRemote { return "No devices reachable" }
-        return "Synced with \(devicesReached) of \(devicesTried) devices"
-    }
-
-    var isClean: Bool { failures.isEmpty && anomalies.isEmpty && devicesReached >= devicesTried }
-}
-
 /// The app's one coordinator: owns the unlocked `MobileSession`, moves every
 /// blocking FFI call (Argon2id, disk, network) off the main actor, polls for
 /// cross-device approvals while the app is active, and keeps AutoFill's
@@ -98,10 +23,16 @@ final class AppModel {
     /// Bumped when a device joins or is removed, so Devices reloads.
     private(set) var devicesRevision = 0
     private(set) var approvals: [MobilePendingApproval] = [] {
-        didSet { if approvalRequest != nil { updatePresentations() } }
+        didSet {
+            if approvalRequest != nil { updatePresentations() }
+            presentRequestedApproval()
+        }
     }
     private(set) var remoteUnlocks: [MobilePendingRemoteUnlock] = [] {
-        didSet { if remoteUnlockRequest != nil { updatePresentations() } }
+        didSet {
+            if remoteUnlockRequest != nil { updatePresentations() }
+            presentRequestedApproval()
+        }
     }
     private(set) var approvalsError: String?
     private(set) var syncStatus: SyncStatus?
@@ -146,6 +77,7 @@ final class AppModel {
     private var approvalRequest: String?
     /// A remote unlock request MainTabs asked to open until its sheet is up.
     private var remoteUnlockRequest: String?
+    private var approvalReviewUntil: Date?
     /// Sheets MainTabs asked for, in order, until each is up.
     private var mainSheetRequests: [MainSheet] = []
     /// A pairing join is in flight: incoming links are ignored until it ends.
@@ -663,6 +595,7 @@ final class AppModel {
         pendingAction = nil
         approvalRequest = nil
         remoteUnlockRequest = nil
+        approvalReviewUntil = nil
         mainSheetRequests = []
         autoSheetCheck?.cancel()
         lockEpoch &+= 1
@@ -762,6 +695,7 @@ final class AppModel {
         stopPolling()
         stopNetwork()
         pendingAction = nil
+        approvalReviewUntil = nil
         // A Shortcut's sheet is dropped with its action; the AutoFill offer waits.
         mainSheetRequests.removeAll { $0 != .autofillOffer }
         // A waiting AutoFill refresh would sync over a network iOS is about
@@ -1250,6 +1184,28 @@ final class AppModel {
         }
     }
 
+    func reviewApprovals() async {
+        approvalReviewUntil = Date().addingTimeInterval(90)
+        await pollLocalPending()
+        await pollApprovals()
+    }
+
+    private func presentRequestedApproval() {
+        guard phase == .unlocked, let until = approvalReviewUntil else { return }
+        guard until > Date() else {
+            approvalReviewUntil = nil
+            show("No pending request found. It may have expired or been answered on another device.", symbol: "clock")
+            return
+        }
+        if let newest = remoteUnlocks.first {
+            approvalReviewUntil = nil
+            requestRemoteUnlock(newest.reqId)
+        } else if let newest = approvals.first {
+            approvalReviewUntil = nil
+            requestApproval(newest.reqId)
+        }
+    }
+
     /// How often an open, unlocked app asks its other devices directly.
     static let peerCheckInterval: Duration = .seconds(15)
 
@@ -1294,7 +1250,7 @@ final class AppModel {
                 ApprovalDisplay.clean(text, limit: 80).replacingOccurrences(of: "\n", with: " ")
             }
             _ = try await Biometrics.verify(
-                reason: String(localized: "Allow \(line(approval.originDeviceName)) to use \(line(approval.vaultName))")
+                reason: String(localized: "Allow \(line(approval.originDeviceName)) to use \(line(approval.vaultName)) at \(line(approval.destination)), requested by \(line(approval.caller))")
             )
         }
         let verified = allow
@@ -1314,8 +1270,10 @@ final class AppModel {
         let device = ApprovalDisplay.clean(unlock.targetDeviceName, limit: 80)
             .replacingOccurrences(of: "\n", with: " ")
         if allow {
+            let caller = ApprovalDisplay.clean(unlock.caller, limit: 64)
+                .replacingOccurrences(of: "\n", with: " ")
             _ = try await Biometrics.verify(
-                reason: String(localized: "Unlock \(device) (code \(unlock.verifyCode))")
+                reason: String(localized: "Unlock \(device) (code \(unlock.verifyCode)), requested by \(caller)")
             )
         }
         let verified = allow
@@ -1504,35 +1462,6 @@ final class AppModel {
         if case Biometrics.Failure.cancelled = error { return }
         if case Biometrics.Failure.interrupted = error { return }
         alert = ErrorText.describe(error)
-    }
-}
-
-/// A UIKit background task that ends exactly once: when the work finishes or
-/// when iOS says time is up.
-@MainActor
-final class BackgroundTask {
-    /// Read in `deinit`, which runs off the main actor.
-    nonisolated(unsafe) private var id: UIBackgroundTaskIdentifier = .invalid
-
-    init(name: String) {
-        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            self?.end()
-        }
-    }
-
-    /// Dropped without `end()`: end it anyway, so iOS never kills the app
-    /// for a task left running.
-    deinit {
-        let task = id
-        guard task != .invalid else { return }
-        Task { @MainActor in UIApplication.shared.endBackgroundTask(task) }
-    }
-
-    func end() {
-        let task = id
-        guard task != .invalid else { return }
-        id = .invalid
-        UIApplication.shared.endBackgroundTask(task)
     }
 }
 

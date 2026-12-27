@@ -83,8 +83,8 @@ final class DeadboltAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
 }
 
 /// The relay's push: `{"aps":{"alert":"A device is asking for a secret",
-/// "category":"DEADBOLT_APPROVAL"}}`. Its text is fixed by the relay, so it
-/// never names a device, vault or secret.
+/// "category":"DEADBOLT_APPROVAL"}}`. An encrypted preview can be opened by the
+/// notification extension; this generic text remains when it cannot.
 enum ApprovalNotification {
     static let categoryId = "DEADBOLT_APPROVAL"
     static let reviewAction = "DEADBOLT_REVIEW"

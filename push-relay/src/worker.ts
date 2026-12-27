@@ -15,7 +15,7 @@ export class PushRoute extends DurableObject<Env> {
     return apply(() => kv.get<Registration>("route"), (next, expiresAt) => {
       kv.put("route", next);
       if (expiresAt !== undefined) return this.ctx.storage.setAlarm(expiresAt * 1000);
-    }, op, Math.floor(Date.now() / 1000), (target, expires) => send(this.env, target, expires));
+    }, op, Math.floor(Date.now() / 1000), (target, expires, preview) => send(this.env, target, expires, fetch, preview));
   }
 
   async alarm(): Promise<void> {
