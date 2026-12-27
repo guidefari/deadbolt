@@ -11,7 +11,7 @@ use deadbolt_core::approve::{
 };
 use deadbolt_core::v2::{DeviceKeys, KemSecret};
 use deadbolt_core::{DeviceId, VaultId};
-use deadbolt_net::{NodeConfig, PairingOptions, Rendezvous};
+use deadbolt_net::{NodeConfig, PairingOptions, Rendezvous, approve::ApprovalMessage};
 
 use super::{field, test_session};
 use crate::{
@@ -229,6 +229,29 @@ fn iroh_pair_sync_and_p2p_approvals_work_end_to_end() {
         .expect("B receives the live approval request");
     assert!(pending.via_p2p);
     assert_eq!(pending.vault_id, vault_id);
+
+    let node = a.state.net.lock().unwrap().as_ref().unwrap().node.clone();
+    let peer = b.node_addr().unwrap().unwrap();
+    let message = ApprovalMessage::Request(signed.clone());
+    let runtime = crate::remote::shared_runtime().unwrap();
+    let delivery = runtime.spawn(async move { node.maintain_approval(&[peer], &message).await });
+    b.lock();
+    drop(b);
+    let b = MobileSession::unlock_passphrase(
+        b_dir.path().to_string_lossy().into_owned(),
+        super::PASS.into(),
+    )
+    .unwrap();
+    assert!(b.pending_approvals(t + 2).unwrap().is_empty());
+    start_network(&b, rendezvous.path());
+    let restored = wait_until(|| pending_with(&b, t + 2, &ask_id))
+        .expect("the authenticated reopened phone receives the still-active request");
+    assert_eq!(restored.req_id, pending.req_id);
+    assert_eq!(restored.origin_device_id, pending.origin_device_id);
+    delivery.abort();
+    runtime.block_on(async {
+        assert!(delivery.await.unwrap_err().is_cancelled());
+    });
 
     assert_eq!(
         b.decide_approval(

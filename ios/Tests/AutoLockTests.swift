@@ -213,6 +213,45 @@ final class AutoLockTests: XCTestCase {
     }
 
     @MainActor
+    func testReopenedAppPresentsLateApprovalsWithoutANotificationTap() async throws {
+        let prefs = SecurityPreferences(defaults: defaults)
+        let original = AppModel(dataDir: dir, preferences: prefs, publishesAutoFill: false)
+        let passphrase = "correct horse battery staple reopen"
+        let created = await original.createDevice(
+            passphrase: passphrase, deviceName: "Test iPhone", enableFaceID: false
+        )
+        XCTAssertTrue(created)
+        _ = try await original.run { try $0.createVault(name: "personal") }
+        original.lock(animated: false)
+
+        let reopened = AppModel(dataDir: dir, preferences: prefs, publishesAutoFill: false)
+        let unlocked = await reopened.unlock(passphrase: passphrase)
+        XCTAssertTrue(unlocked)
+        XCTAssertNil(reopened.presentedApproval)
+
+        let now = UInt64(Date().timeIntervalSince1970)
+        let approval = MobilePendingApproval(
+            reqId: String(repeating: "2", count: 32), vaultId: "v", vaultName: "personal",
+            originDeviceId: "d", originDeviceName: "Laptop", caller: "OpenCode",
+            destination: "api.example.com", carried: "Bearer header", command: "bun run script",
+            purpose: "Resume approval", isFuzzy: false, candidates: [], exactItems: [],
+            issuedUnix: now, expiresUnix: now + 90
+        )
+        reopened.demoSetApprovals([approval])
+        XCTAssertEqual(reopened.presentedApproval?.reqId, approval.reqId)
+        reopened.sheetAppeared(opensItself: true)
+        reopened.endAutoSheet(.approval(approval))
+        reopened.sheetDisappeared(opensItself: true)
+        XCTAssertNil(reopened.presentedApproval)
+
+        reopened.didEnterBackground()
+        reopened.scenePhaseChanged(active: true, background: false)
+        XCTAssertEqual(reopened.presentedApproval?.reqId, approval.reqId)
+        reopened.lock(animated: false)
+        XCTAssertNil(reopened.presentedApproval)
+    }
+
+    @MainActor
     func testUnsavedRecoveryKitFlagSurvivesLockWhileWordsDropFromMemory() async throws {
         let prefs = SecurityPreferences(defaults: defaults)
         let model = AppModel(dataDir: dir, preferences: prefs, clock: { 1_000 }, publishesAutoFill: false)

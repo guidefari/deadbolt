@@ -118,17 +118,24 @@ impl Node {
         while tasks.join_next().await.is_some() {}
     }
 
-    /// Sends `message` to every peer until each has acknowledged it, so a
-    /// phone woken after the first attempt still gets it. Attempts overlap
-    /// because one started while a peer slept can hang until its timeout.
-    /// Never returns while a peer is unreachable: drop the future to stop.
-    pub async fn deliver_approval(&self, peers: &[PeerAddr], message: &ApprovalMessage) {
+    /// Keeps `message` available to every peer after receipt, including when
+    /// a phone loses its inbox on restart. Attempts overlap while unreachable.
+    /// The active approval owns this future: drop it on decision, expiry,
+    /// or cancellation to stop delivery and every in-flight attempt.
+    pub async fn maintain_approval(&self, peers: &[PeerAddr], message: &ApprovalMessage) {
         let msg = Arc::new(message.clone());
         let mut tasks = n0_future::task::JoinSet::new();
-        for peer in peers.iter().cloned() {
+        for peer in peers {
+            let peer = peer.clone();
             let node = self.clone();
             let msg = msg.clone();
-            tasks.spawn(async move { node.send_until_acknowledged(peer, msg).await });
+            tasks.spawn(async move {
+                loop {
+                    node.send_until_acknowledged(peer.clone(), msg.clone())
+                        .await;
+                    n0_future::time::sleep(RETRY_EVERY).await;
+                }
+            });
         }
         while tasks.join_next().await.is_some() {}
     }

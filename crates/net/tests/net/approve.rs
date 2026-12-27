@@ -36,13 +36,19 @@ async fn an_approval_reaches_a_peer_that_listens_late() {
     let (a, b) = pair_of_members(&[], &[]).await;
     let message = request();
     let peers = [b.node.addr()];
-    let sending = a.node.deliver_approval(&peers, &message);
+    let sending = a.node.maintain_approval(&peers, &message);
     let listening = async {
         tokio::time::sleep(Duration::from_secs(3)).await;
         b.node.approval_inbox().recv().await
     };
 
-    let ((), received) = within(async { tokio::join!(sending, listening) }).await;
+    let received = within(async {
+        tokio::select! {
+            () = sending => panic!("pending approval delivery ended"),
+            received = listening => received,
+        }
+    })
+    .await;
 
     assert!(received.is_some());
 }
@@ -56,7 +62,7 @@ async fn an_approval_reaches_every_peer_without_waiting_for_a_sleeping_one() {
     let message = request();
     let peers = [b.node.addr(), c.node.addr()];
     let mut ready = b.node.approval_inbox();
-    let sending = a.node.deliver_approval(&peers, &message);
+    let sending = a.node.maintain_approval(&peers, &message);
     let receiving = async {
         let immediate = tokio::time::timeout(Duration::from_secs(2), ready.recv()).await;
         assert!(immediate.unwrap().is_some());
@@ -64,7 +70,13 @@ async fn an_approval_reaches_every_peer_without_waiting_for_a_sleeping_one() {
         assert!(c.node.approval_inbox().recv().await.is_some());
     };
 
-    within(async { tokio::join!(sending, receiving) }).await;
+    within(async {
+        tokio::select! {
+            () = sending => panic!("pending approval delivery ended"),
+            () = receiving => {}
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -74,13 +86,71 @@ async fn cancelling_delivery_stops_retries_to_a_sleeping_peer() {
     let peers = [b.node.addr()];
     let result = tokio::time::timeout(
         Duration::from_secs(1),
-        a.node.deliver_approval(&peers, &message),
+        a.node.maintain_approval(&peers, &message),
     )
     .await;
     assert!(result.is_err());
     let mut inbox = b.node.approval_inbox();
     assert!(
         tokio::time::timeout(Duration::from_secs(3), inbox.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn an_acknowledged_request_returns_after_the_receiver_loses_its_inbox() {
+    let (a, b) = pair_of_members(&[], &[]).await;
+    let message = request();
+    let peers = [b.node.addr()];
+    let mut inbox = b.node.approval_inbox();
+    let sending = a.node.maintain_approval(&peers, &message);
+    tokio::pin!(sending);
+
+    within(async {
+        tokio::select! {
+            () = &mut sending => panic!("pending approval delivery ended"),
+            received = inbox.recv() => assert!(received.is_some()),
+        }
+    })
+    .await;
+    drop(inbox);
+    let mut reopened = b.node.approval_inbox();
+
+    within(async {
+        tokio::select! {
+            () = &mut sending => panic!("pending approval delivery ended"),
+            received = reopened.recv() => {
+                let received = received.expect("the reopened receiver gets the active request");
+                assert_eq!(
+                    serde_json::to_value(received.message).unwrap(),
+                    serde_json::to_value(&message).unwrap(),
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cancelling_an_acknowledged_request_stops_redelivery() {
+    let (a, b) = pair_of_members(&[], &[]).await;
+    let message = request();
+    let peers = [b.node.addr()];
+    let mut inbox = b.node.approval_inbox();
+
+    within(async {
+        tokio::select! {
+            () = a.node.maintain_approval(&peers, &message) => panic!("pending approval delivery ended"),
+            received = inbox.recv() => assert!(received.is_some()),
+        }
+    })
+    .await;
+    drop(inbox);
+    let mut reopened = b.node.approval_inbox();
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), reopened.recv())
             .await
             .is_err()
     );
