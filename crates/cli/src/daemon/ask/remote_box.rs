@@ -65,7 +65,7 @@ impl Planes {
     /// Publishes a request on both planes; dropping the future aborts every write.
     pub(super) async fn publish(&self, signed: &SignedRequest) {
         let message = ApprovalMessage::Request(signed.clone());
-        let p2p = self.node.broadcast_approval(&self.peers, &message);
+        let p2p = self.node.deliver_approval(&self.peers, &message);
         let boxes = self.each_mailbox(|m| {
             let signed = signed.clone();
             async move {

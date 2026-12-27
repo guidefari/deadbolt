@@ -5,5 +5,6 @@
 
 mod support;
 
+mod approve;
 mod pair;
 mod sync;

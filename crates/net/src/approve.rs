@@ -15,6 +15,8 @@ use crate::{APPROVE_ALPN, Error, Node, PeerAddr, PeerId, Result, error::close, f
 
 pub const MAX_APPROVE_FRAME: usize = MAX_RESPONSE_BYTES + 512;
 pub const APPROVE_TIMEOUT: Duration = Duration::from_secs(10);
+const RETRY_EVERY: Duration = Duration::from_secs(2);
+const MAX_INFLIGHT_SENDS: usize = 3;
 const MESSAGE: u8 = 0x20;
 const ACK: u8 = 0x21;
 
@@ -114,6 +116,45 @@ impl Node {
             });
         }
         while tasks.join_next().await.is_some() {}
+    }
+
+    /// Sends `message` to every peer until each has acknowledged it, so a
+    /// phone woken after the first attempt still gets it. Attempts overlap
+    /// because one started while a peer slept can hang until its timeout.
+    /// Never returns while a peer is unreachable: drop the future to stop.
+    pub async fn deliver_approval(&self, peers: &[PeerAddr], message: &ApprovalMessage) {
+        let msg = Arc::new(message.clone());
+        let mut tasks = n0_future::task::JoinSet::new();
+        for peer in peers.iter().cloned() {
+            let node = self.clone();
+            let msg = msg.clone();
+            tasks.spawn(async move { node.send_until_acknowledged(peer, msg).await });
+        }
+        while tasks.join_next().await.is_some() {}
+    }
+
+    async fn send_until_acknowledged(&self, peer: PeerAddr, message: Arc<ApprovalMessage>) {
+        let mut attempts = n0_future::task::JoinSet::new();
+        loop {
+            if attempts.len() < MAX_INFLIGHT_SENDS {
+                let (node, peer, message) = (self.clone(), peer.clone(), message.clone());
+                attempts.spawn(async move { node.send_approval(peer, &message).await });
+            }
+            let next = n0_future::time::sleep(RETRY_EVERY);
+            tokio::pin!(next);
+            loop {
+                tokio::select! {
+                    () = &mut next => break,
+                    Some(sent) = attempts.join_next(), if !attempts.is_empty() => {
+                        match sent {
+                            Ok(Ok(())) => return,
+                            Ok(Err(error)) => tracing::debug!(%error, "approval request not delivered"),
+                            Err(error) => tracing::debug!(%error, "approval send task failed"),
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
