@@ -304,8 +304,11 @@ pub(crate) fn decide_remote_unlock(
         SignedRemoteUnlockResponse::seal(&entry.request, &payload, s.engine.keys().sign_key(), now)
             .map_err(unlock_error)?;
 
-    entry.reply.send(response).map_err(|_| MobileError::Expired {
-        message: "requesting device disconnected before receiving the decision".into(),
-    })?;
+    entry
+        .reply
+        .send(response)
+        .map_err(|_| MobileError::Expired {
+            message: "requesting device disconnected before receiving the decision".into(),
+        })?;
     Ok(())
 }

@@ -57,7 +57,8 @@ fn setup_paired_phone_and_linux(
     let (store, cfg) = mem_remote(label);
     let linux_author = Author::new(DeviceKeys::from_seed(&[0x11; 32]), NOW * 1000);
     let recovery = RecoverySecret::generate().unwrap();
-    let (mut vault, _) = Vault::create(&recovery, &linux_author, "nixos-desktop", "personal").unwrap();
+    let (mut vault, _) =
+        Vault::create(&recovery, &linux_author, "nixos-desktop", "personal").unwrap();
     pair_vault_over_remote(&store, &cfg, &linux_author, &mut vault, &phone, NOW, true);
     let kem = phone_kem(&phone);
     let phone_id = DeviceId::from_hex(&phone.device_id().unwrap()).unwrap();
@@ -155,7 +156,12 @@ fn remote_unlock_allow_requires_uv_and_returns_unlock_key_over_iroh() {
 
     let resp = requester_handle.join().unwrap();
     let opened = resp
-        .open(&req_for_open, &req_kem, &phone_id, crate::session::resolve_now(0))
+        .open(
+            &req_for_open,
+            &req_kem,
+            &phone_id,
+            crate::session::resolve_now(0),
+        )
         .unwrap();
     match opened {
         UnlockDecisionPayload::Allow { key } => assert_eq!(*key, unlock_key),
@@ -243,7 +249,12 @@ fn remote_unlock_deny_sends_deny_and_starts_cooldown() {
 
     let resp = requester_handle.join().unwrap();
     let opened = resp
-        .open(&req_for_open, &req_kem, &phone_id, crate::session::resolve_now(0))
+        .open(
+            &req_for_open,
+            &req_kem,
+            &phone_id,
+            crate::session::resolve_now(0),
+        )
         .unwrap();
     assert!(matches!(opened, UnlockDecisionPayload::Deny));
 }

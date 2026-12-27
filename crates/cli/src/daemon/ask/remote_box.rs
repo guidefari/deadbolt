@@ -163,7 +163,8 @@ impl Daemon {
     /// 1. Live `APPROVE_ALPN` P2P receiver (never touches HTTP or waits on storage).
     /// 2. Bounded, flight-cancellable remote mailbox poller.
     pub(in crate::daemon) fn start_approvals(self: &Arc<Self>) {
-        let Ok((rx, unlock_rx)) = self.with(|s| Ok((s.node.approval_inbox(), s.node.unlock_inbox())))
+        let Ok((rx, unlock_rx)) =
+            self.with(|s| Ok((s.node.approval_inbox(), s.node.unlock_inbox())))
         else {
             return;
         };

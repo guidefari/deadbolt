@@ -61,8 +61,8 @@ use crate::protocol::{
 };
 
 pub(in crate::daemon) use confirm::{Confirm, ConfirmSlot};
-pub(in crate::daemon) use origin::describe as caller_origin;
 use hub::*;
+pub(in crate::daemon) use origin::describe as caller_origin;
 
 /// How long an `Ask` waits for the person to answer.
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);

@@ -187,7 +187,10 @@ impl RemoteUnlockRequest {
             return Err(RemoteUnlockError::Signature);
         }
         self.validate()?;
-        let signature = v2::sign(unlock_signer, &message(REQUEST_TAG, &self.canonical_bytes()));
+        let signature = v2::sign(
+            unlock_signer,
+            &message(REQUEST_TAG, &self.canonical_bytes()),
+        );
         Ok(SignedRemoteUnlockRequest {
             request: self,
             signature,
